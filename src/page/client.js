@@ -32,19 +32,88 @@ function h(tag, attrs = {}, ...children) {
   return el
 }
 
-/** @param {string} kind @param {string} [text] */
-const tag = (kind, text = kind) => h('span', { class: `tag ${kind}` }, text)
+/*
+ * Icons from Lucide (https://lucide.dev), as one path each on a 24x24 grid.
+ * ISC License. Copyright (c) 2026 Lucide Icons and Contributors. Permission to use, copy, modify, and/or distribute
+ * this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and
+ * this permission notice appear in all copies. THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+ * AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+ * LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+ * IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+const CIRCLE = 'M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0'
+const SHIELD = 'M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'
+const ICONS = {
+  arrow: 'M5 12h14m-7-7 7 7-7 7',
+  archive: 'M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4',
+  bot: 'M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2M2 14h2M20 14h2M15 13v2M9 13v2',
+  branch: 'M15 6a9 9 0 0 0-9 9V3M15 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+  check: 'M20 6 9 17l-5-5',
+  circleAlert: `${CIRCLE}M12 8v4M12 16h.01`,
+  circleCheck: `${CIRCLE}M16 9l-5.5 5.5L8 12`,
+  circleDown: `${CIRCLE}M12 8v8M8 12l4 4 4-4`,
+  circleUp: `${CIRCLE}M16 12l-4-4-4 4M12 16V8`,
+  circleX: `${CIRCLE}M15 9l-6 6M9 9l6 6`,
+  dot: 'M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+  external: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
+  flame: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z',
+  folder: 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z',
+  info: `${CIRCLE}M12 16v-4M12 8h.01`,
+  list: 'M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13',
+  package: 'M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.29 7 12 12l8.71-5M7.5 4.27l9 5.15',
+  pull: 'M15 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0M13 6h3a2 2 0 0 1 2 2v7M6 9v12',
+  question: `${CIRCLE}M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5M12 17h.01`,
+  search: 'm21 21-4.34-4.34M3 11a8 8 0 1 0 16 0 8 8 0 1 0-16 0',
+  shield: `${SHIELD}M12 8v4M12 16h.01`,
+  tree: 'M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1ZM20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1ZM3 5a2 2 0 0 0 2 2h3M3 3v13a2 2 0 0 0 2 2h3',
+  triangle: 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01',
+  up: 'm18 15-6-6-6 6',
+  upUp: 'm17 11-5-5-5 5M17 18l-5-5-5 5',
+  x: 'M18 6 6 18M6 6l12 12',
+}
+/** @typedef {keyof typeof ICONS} IconName */
+/** Levels and states differ by shape too, not only by color. @type {Record<string, IconName>} */
+const KIND_ICONS = {
+  critical: 'flame', high: 'triangle', moderate: 'circleAlert', low: 'circleDown', info: 'info',
+  major: 'upUp', minor: 'up', patch: 'dot', deprecated: 'archive',
+  failed: 'circleX', incomplete: 'question', vulnerable: 'shield', outdated: 'circleUp', clean: 'circleCheck', fixed: 'check',
+}
 
-/** Links only to web pages; anything else (javascript:, file:) stays plain text. @param {string} url @param {string} text */
-function externalLink(url, text) {
+/** Decoration only: the meaning must also be in the text or in `hidden`. @param {IconName} name */
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const path = document.createElementNS(svg.namespaceURI, 'path')
+  path.setAttribute('d', ICONS[name])
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('class', 'icon')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.append(path)
+  return svg
+}
+/** Text for screen readers only. @param {string} text */
+const hidden = (text) => h('span', { class: 'hidden' }, text)
+/** An icon that replaces a label: the label is a tooltip and is read aloud. @param {IconName} name @param {string} label @param {Child[]} content */
+const labelled = (name, label, ...content) => h('span', { class: 'labelled', title: label }, icon(name), hidden(`${label} `), ...content)
+
+/** @param {string} kind @param {string} [text] */
+const tag = (kind, text = kind) => {
+  const name = KIND_ICONS[kind]
+  return h('span', { class: `tag ${kind}` }, name && icon(name), text)
+}
+/** The number of findings of one level, short. @param {string} kind @param {number} n */
+const levelCount = (kind, n) => h('span', { class: `tag ${kind}`, title: `${n} ${kind}` }, icon(KIND_ICONS[kind] ?? 'info'), n, hidden(` ${kind}`))
+
+/** Links only to web pages; anything else (javascript:, file:) stays plain text. @param {string} url @param {string} text @param {IconName} [before] */
+function externalLink(url, text, before) {
   const ok = URL.canParse(url) && ['http:', 'https:'].includes(new URL(url).protocol)
-  return ok ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : h('span', {}, text)
+  return ok ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, before && icon(before), text, !before && h('span', { class: 'after' }, icon('external'))) : h('span', {}, text)
 }
 
 /** "#12" from the address of a pull request. @param {string} url */
 const pullNumber = (url) => `#${url.match(/\/pull\/(\d+)/)?.[1] ?? '?'}`
 /** @param {Run} run @param {string} [text] */
-const pullLink = ({ update }, text = '') => update?.url && externalLink(update.url, `${text}${pullNumber(update.url)}`)
+const pullLink = ({ update }, text = '') => update?.url && externalLink(update.url, `${text}${pullNumber(update.url)}`, 'pull')
 
 /** Adds rows in portions, so thousands of them stay fast. @template T @param {HTMLElement} parent @param {T[]} items @param {(item: T) => Node} render */
 function addRows(parent, items, render) {
@@ -121,8 +190,9 @@ const projectsOf = (group) => unique(group.entries.map((e) => e.run))
 
 /* ---------- Links and filters in the URL hash ---------- */
 
-/** @typedef {{ q: string, project: string, level: string, type: string, shared: string }} Filters */
-const NO_FILTERS = { q: '', project: '', level: '', type: '', shared: '' }
+/** `view` is 'list', or empty for the default: grouped by project. */
+/** @typedef {{ q: string, project: string, level: string, type: string, shared: string, view: string }} Filters */
+const NO_FILTERS = { q: '', project: '', level: '', type: '', shared: '', view: '' }
 
 /** @param {string} view @param {Partial<Filters>} [filters] */
 function hashFor(view, filters = {}) {
@@ -143,13 +213,14 @@ function few(values, max = 3) {
 }
 /** @param {{ dev: boolean }} x */
 const typeOf = (x) => (x.dev ? 'dev' : 'production')
+const breaking = () => h('span', { class: 'tag breaking', title: 'The fix may contain breaking changes' }, 'may break')
 /** @param {Vulnerability} v */
-const fixText = (v) => (v.fix ? h('span', {}, h('code', {}, v.fix), v.fixIsBreaking && ' may break') : 'no fix yet')
+const fixText = (v) => (v.fix ? h('span', {}, h('code', {}, v.fix), v.fixIsBreaking && ' ', v.fixIsBreaking && breaking()) : 'no fix yet')
 
 /** @param {Entry<Vulnerability>} entry */
 function fixedCell(entry) {
   const to = fixedTo(entry)
-  return to ? h('span', {}, tag('fixed', '✓'), ' ', to.length ? h('code', {}, to.join(', ')) : 'removed', ' in ', pullLink(entry.run)) : 'not fixed'
+  return to ? h('span', {}, labelled('check', 'Fixed:'), to.length ? h('code', {}, to.join(', ')) : 'removed', ' in ', pullLink(entry.run)) : 'not fixed'
 }
 
 /** One row per package; details are built when opened. @param {Child[]} cells @param {() => Child[]} body */
@@ -170,7 +241,7 @@ const projectsCell = (group, across) =>
 function fixedTag(entries) {
   const n = entries.filter(fixedTo).length
   if (!n) return null
-  return n === entries.length ? tag('fixed', '✓ Fixed in pull request') : tag('partly', `${n} of ${entries.length} fixed in pull requests`)
+  return n === entries.length ? tag('fixed', 'Fixed in pull request') : tag('partly', `${n} of ${entries.length} fixed in pull requests`)
 }
 
 /** @param {Run} run */
@@ -180,8 +251,8 @@ function updateNotice(run) {
   const n = update.fixed.filter(Boolean).length
   const title = { ready: 'Pull request ready for review', draft: 'Pull request opened, NOT READY to merge', existing: 'Earlier pull request is open', none: 'Not updated' }[update.state]
   return h('div', { class: `notice ${update.state === 'ready' ? 'done' : ''}` },
-    h('h2', {}, title),
-    n > 0 && h('p', {}, tag('fixed', '✓'), ` ${n} of ${count(update.fixed.length, 'vulnerable package version')} fixed. The default branch stays vulnerable until you merge it.`),
+    h('h2', {}, icon(update.state === 'ready' ? 'circleCheck' : update.state === 'none' ? 'info' : 'pull'), title),
+    n > 0 && h('p', {}, tag('fixed', `${n} of ${count(update.fixed.length, 'vulnerable package version')} fixed`), ` The default branch stays vulnerable until you merge it.`),
     h('ul', {}, ...update.notes.map((note) => h('li', {}, note))),
     update.url && h('p', { class: 'open' }, pullLink(run, 'Open pull request ')))
 }
@@ -191,12 +262,14 @@ function vulnerabilityRow(group, across) {
   const items = group.entries.map((e) => e.item)
   const severity = SEVERITIES.find((s) => items.some((v) => v.severity === s)) ?? 'info'
   const versions = unique(items.map((v) => v.version))
-  const fixes = items.map((v) => (v.fix ? v.fix + (v.fixIsBreaking ? ' (may break)' : '') : 'no fix yet'))
+  const fixes = unique(items.map((v) => v.fix)).map((fix) => ({ fix, risky: items.some((v) => v.fix === fix && v.fixIsBreaking) }))
   return disclosure(
     [
       h('span', {}, tag(severity)),
       h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(versions)), fixedTag(group.entries)),
-      h('span', { class: 'change' }, 'Fix: ', few(fixes, 2)),
+      h('span', { class: 'change' }, fixes.some((f) => f.fix) && labelled('arrow', 'Fix:'),
+        ...fixes.slice(0, 2).flatMap(({ fix, risky }, i) => [i > 0 && ', ', fix ? h('code', {}, fix) : 'no fix yet', risky && ' ', risky && breaking()]),
+        fixes.length > 2 && ` and ${fixes.length - 2} more`),
       projectsCell(group, across),
     ],
     () => {
@@ -244,8 +317,8 @@ const deprecations = (entries, across) =>
   h('ul', { class: 'notes' }, ...entries.filter((e) => e.item.deprecated).map(({ run, item }) =>
     h('li', {}, across ? `${run.project.name}: ` : '', h('b', {}, item.name), ' ', h('code', {}, item.current), ` is deprecated: ${item.deprecated}`)))
 
-/** @param {Group<Outdated>} group */
-function outdatedRow(group) {
+/** @param {Group<Outdated>} group @param {boolean} across show projects */
+function outdatedRow(group, across) {
   const items = group.entries.map((e) => e.item)
   const bump = BUMPS.find((b) => items.some((o) => isOutdated(o) && o.bump === b))
   const deprecated = items.some((o) => o.deprecated)
@@ -253,10 +326,10 @@ function outdatedRow(group) {
     [
       h('span', {}, bump ? tag(bump) : tag('deprecated')),
       h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(items.map((o) => o.current))), bump && deprecated && tag('deprecated')),
-      h('span', { class: 'change' }, 'Latest: ', few(items.map((o) => o.latest))),
-      projectsCell(group, true),
+      h('span', { class: 'change' }, labelled('arrow', 'Latest:'), h('code', {}, few(items.map((o) => o.latest)))),
+      projectsCell(group, across),
     ],
-    () => [deprecated && deprecations(group.entries, true), outdatedTable(group.entries, `Projects with ${group.name}`, true)],
+    () => [deprecated && deprecations(group.entries, across), outdatedTable(group.entries, across ? `Projects with ${group.name}` : `Where ${group.name} is used`, across)],
   )
 }
 
@@ -269,7 +342,7 @@ const bumpRank = (/** @type {Outdated} */ o) => (isOutdated(o) ? BUMPS.indexOf(o
 function coverage() {
   if (!failed.length && !incomplete.length) return null
   /** @param {string} text @param {Run[]} runs */
-  const line = (text, runs) => runs.length > 0 && h('p', {}, h('b', {}, text), ' ',
+  const line = (text, runs) => runs.length > 0 && h('p', {}, icon('triangle'), h('b', {}, text), ' ',
     ...runs.flatMap((run, i) => [i ? ', ' : '', projectLink(run)]))
   return h('div', { class: 'notice' }, line('Not audited, missing from all numbers:', failed), line('Not fully checked, may have more problems:', incomplete))
 }
@@ -302,8 +375,8 @@ function projectsView() {
     if (!update) return '-'
     if (!update.url) return 'not updated'
     const n = update.fixed.filter(Boolean).length
-    return h('span', {}, pullLink(run, 'Open '), ' ',
-      update.state === 'existing' ? 'opened earlier' : n === update.fixed.length ? tag('fixed', `✓ ${n} of ${n} fixed`) : `${n} of ${update.fixed.length} fixed`,
+    return h('span', {}, pullLink(run), ' ',
+      update.state === 'existing' ? 'opened earlier' : n === update.fixed.length ? tag('fixed', `${n} of ${n} fixed`) : `${n} of ${update.fixed.length} fixed`,
       update.state === 'draft' && ' ', update.state === 'draft' && tag('incomplete', 'Not ready'))
   }
   const fixed = allVulnerabilities.filter(fixedTo).length
@@ -321,15 +394,15 @@ function projectsView() {
     audited.length > 0 && h('p', {}, outdated.length
       ? `${count(unique(outdated.map((e) => e.item.name)).length, 'direct dependency', 'direct dependencies')} can be updated.`
       : 'No updates found for direct dependencies.'),
-    fixed > 0 && h('p', {}, tag('fixed', '✓'), ` ${fixed} of ${count(allVulnerabilities.length, 'vulnerable finding')} fixed in pull requests. The numbers below are from before the update and hold until you merge.`),
+    fixed > 0 && h('p', {}, tag('fixed', `${fixed} of ${count(allVulnerabilities.length, 'vulnerable finding')} fixed in pull requests`), ` The numbers below are from before the update and hold until you merge.`),
     coverage(),
     h('div', { class: 'scroll', tabindex: '0', role: 'region', 'aria-label': 'Projects' }, h('table', { class: 'matrix' },
       h('thead', {},
         h('tr', {}, h('th', { rowspan: '2', scope: 'col' }, 'Project'), h('th', { rowspan: '2', scope: 'col' }, 'Status'),
           updated && h('th', { rowspan: '2', scope: 'col' }, 'Pull request'),
-          h('th', { colspan: '5', scope: 'colgroup' }, 'Vulnerable packages'), h('th', { colspan: '3', scope: 'colgroup' }, 'Outdated dependencies'),
+          h('th', { colspan: '5', scope: 'colgroup' }, icon('shield'), 'Vulnerable packages'), h('th', { colspan: '3', scope: 'colgroup' }, icon('circleUp'), 'Outdated dependencies'),
           h('th', { rowspan: '2', scope: 'col', class: 'n' }, 'Warnings')),
-        h('tr', {}, ...[...SEVERITIES, ...BUMPS].map((t) => h('th', { scope: 'col', class: 'n' }, t)))),
+        h('tr', {}, ...[...SEVERITIES, ...BUMPS].map((t) => h('th', { scope: 'col', class: 'n' }, icon(KIND_ICONS[t] ?? 'info'), t)))),
       h('tbody', {}, ...runs.map((run) => h('tr', {},
         h('th', { scope: 'row' }, projectLink(run)), h('td', {}, tag(run.status, STATUS[run.status])), updated && h('td', { class: 'pull' }, pullCell(run)),
         ...(run.ok
@@ -341,19 +414,50 @@ function projectsView() {
   ]
 }
 
-/** @typedef {{ view: string, title: string, none: string, levelLabel: string, levels: readonly string[] }} ListOptions */
+/** @typedef {{ view: string, title: string, none: string, levelLabel: string, icon: IconName, levels: readonly string[] }} ListOptions */
 /**
  * @template T
  * @param {ListOptions} options
  * @param {Filters} filters
  * @param {Entry<T>[]} entries
- * @param {{ name: (item: T) => string, text: (item: T) => string, level: (item: T, level: string) => boolean, type: (item: T, type: string) => boolean, rank: (item: T) => number, row: (group: Group<T>) => Node }} by
+ * @param {{ name: (item: T) => string, text: (item: T) => string, level: (item: T, level: string) => boolean, type: (item: T, type: string) => boolean, rank: (item: T) => number, row: (group: Group<T>, across: boolean) => Node }} by
  */
 function listView(options, filters, entries, by) {
-  const results = h('div', { class: 'list' })
+  const several = data.projects.length > 1
+  const results = h('div')
   const status = h('p', { class: 'count', role: 'status' })
   const haystacks = new Map(entries.map((e) => [e, `${e.run.project.name} ${by.name(e.item)} ${by.text(e.item)}`.toLowerCase()]))
   const names = unique(entries.map((e) => by.name(e.item))).length
+
+  /** Projects that the reader closed; they stay closed when the filters change. @type {Set<Run>} */
+  const closed = new Set()
+
+  /** @param {Group<T>[]} groups @param {boolean} across */
+  const packageList = (groups, across) => {
+    const list = h('div', { class: across ? 'list' : 'list alone' })
+    return [list, addRows(list, groups, (group) => by.row(group, across))]
+  }
+
+  /** One section per project, the most urgent first. @param {Entry<T>[]} found */
+  const projectSections = (found) =>
+    unique(found.map((e) => e.run))
+      .map((run) => {
+        const own = found.filter((e) => e.run === run)
+        return { run, own, rank: Math.min(...own.map((e) => by.rank(e.item))) }
+      })
+      .sort((a, b) => a.rank - b.rank || b.own.length - a.own.length || a.run.project.name.localeCompare(b.run.project.name))
+      .map(({ run, own }) => {
+        const groups = groupByName(own, by.name, by.rank)
+        const levels = options.levels.map((level) => ({ level, n: own.filter((e) => by.level(e.item, level)).length }))
+        const section = h('details', {
+          class: 'project', open: !closed.has(run),
+          toggle: () => { section.hasAttribute('open') ? closed.delete(run) : closed.add(run) },
+        },
+        h('summary', {}, h('h2', {}, icon('folder'), run.project.name), h('span', { class: 'count', title: count(groups.length, 'package') }, icon('package'), groups.length, hidden(groups.length === 1 ? ' package' : ' packages')),
+          ...levels.filter(({ n }) => n).map(({ level, n }) => levelCount(level, n))),
+        ...packageList(groups, false))
+        return section
+      })
 
   const update = () => {
     const words = filters.q.toLowerCase().split(/\s+/).filter(Boolean)
@@ -364,11 +468,12 @@ function listView(options, filters, entries, by) {
       words.every((word) => haystacks.get(e)?.includes(word)))
     const groups = groupByName(matching, by.name, by.rank).filter((g) => !filters.shared || projectsOf(g).length > 1)
     status.textContent = `${groups.length === names ? names : `${groups.length} of ${names}`} ${names === 1 ? 'package' : 'packages'}, ${count(groups.reduce((n, g) => n + g.entries.length, 0), 'finding')}`
-    view.querySelector('.list + .more')?.remove()
-    results.replaceChildren()
-    const more = addRows(results, groups, by.row)
-    if (more) results.after(more)
-    if (!groups.length) results.append(h('p', { class: 'empty' }, failed.some((r) => r.project.name === filters.project) ? 'This project was not audited, so nothing is known about it.'
+    const content = several && filters.view !== 'list' ? projectSections(groups.flatMap((g) => g.entries)) : packageList(groups, true)
+    results.replaceChildren(...content.filter((c) => c !== null))
+    reset.setAttribute('href', hashFor(options.view, { view: filters.view }))
+    reset.toggleAttribute('hidden', !Object.entries(filters).some(([key, value]) => key !== 'view' && value))
+    keepView(filters.view)
+    if (!groups.length) results.replaceChildren(h('p', { class: 'empty' }, failed.some((r) => r.project.name === filters.project) ? 'This project was not audited, so nothing is known about it.'
       : entries.length ? 'No package matches these filters.' : options.none))
   }
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -382,32 +487,37 @@ function listView(options, filters, entries, by) {
       update()
     }, 120)
   }
-  /** @param {keyof Filters} key @param {string} label @param {[string, string][]} choices */
-  const select = (key, label, choices) => h('label', {}, label, h('select', {
+  /** @param {keyof Filters} key @param {string} label @param {IconName} name @param {[string, string][]} choices */
+  const select = (key, label, name, choices) => h('label', { class: 'field', title: label }, icon(name), h('select', {
+    'aria-label': label,
     change: (event) => { filters[key] = /** @type {HTMLSelectElement} */ (event.target).value; change() },
   }, ...choices.map(([value, text]) => h('option', { value, selected: filters[key] === value }, text))))
 
+  const reset = h('a', { class: 'reset' }, icon('x'), 'Clear filters')
   const form = h('form', { class: 'filters', submit: (event) => event.preventDefault() },
-    h('label', { class: 'search' }, 'Search', h('input', {
-      type: 'search', value: filters.q, placeholder: 'Package, title, path', autocomplete: 'off', spellcheck: 'false',
+    h('label', { class: 'field search' }, icon('search'), h('input', {
+      type: 'search', 'aria-label': 'Search', value: filters.q, placeholder: 'Search package, title, path', autocomplete: 'off', spellcheck: 'false',
       input: (event) => { filters.q = /** @type {HTMLInputElement} */ (event.target).value; change() },
     })),
-    select('project', 'Project', [['', 'All'], .../** @type {[string, string][]} */ (data.projects.map((r) => [r.project.name, r.ok ? r.project.name : `${r.project.name} (failed)`]))]),
-    select('level', options.levelLabel, [['', 'All'], .../** @type {[string, string][]} */ (options.levels.map((l) => [l, l]))]),
-    select('type', 'Type', [['', 'All'], ['production', 'production'], ['dev', 'dev'], ...(options.view === 'vulnerabilities' ? [/** @type {[string, string]} */ (['unused', 'unused'])] : [])]),
-    data.projects.length > 1 && h('label', { class: 'check' }, h('input', {
+    select('project', 'Project', 'folder', [['', 'All projects'], .../** @type {[string, string][]} */ (data.projects.map((r) => [r.project.name, r.ok ? r.project.name : `${r.project.name} (failed)`]))]),
+    select('level', options.levelLabel, options.icon, [['', `Any ${options.levelLabel.toLowerCase()}`], .../** @type {[string, string][]} */ (options.levels.map((l) => [l, l]))]),
+    select('type', 'Type', 'package', [['', 'Any type'], ['production', 'production'], ['dev', 'dev'], ...(options.view === 'vulnerabilities' ? [/** @type {[string, string]} */ (['unused', 'unused'])] : [])]),
+    several && h('label', { class: 'check' }, h('input', {
       type: 'checkbox', checked: Boolean(filters.shared),
       change: (event) => { filters.shared = /** @type {HTMLInputElement} */ (event.target).checked ? '1' : ''; change() },
-    }), 'In several projects'),
-    h('a', { href: hashFor(options.view), class: 'reset' }, 'Clear filters'))
-  // Rows are added after the view is in the document, so "Show more" can sit beside the list.
-  queueMicrotask(update)
-  return [h('h1', { tabindex: '-1' }, options.title), coverage(), form, status, results]
+    }), 'In several projects'))
+  const layout = several && h('fieldset', { class: 'layout' }, h('legend', {}, 'View'),
+    ...[{ value: '', text: 'Grouped by project', name: /** @type {const} */ ('tree') }, { value: 'list', text: 'List', name: /** @type {const} */ ('list') }].map(({ value, text, name }) => h('label', { title: text }, h('input', {
+      type: 'radio', name: 'view', value, 'aria-label': text, checked: (filters.view === 'list' ? 'list' : '') === value,
+      change: () => { filters.view = value; change() },
+    }), h('span', {}, icon(name)))))
+  update()
+  return [h('h1', { tabindex: '-1' }, options.title), coverage(), form, h('div', { class: 'bar' }, status, reset, layout), results]
 }
 
 /** @param {Filters} filters */
 const vulnerabilitiesView = (filters) => listView(
-  { view: 'vulnerabilities', title: 'Vulnerable packages', levelLabel: 'Severity', levels: SEVERITIES,
+  { view: 'vulnerabilities', title: 'Vulnerable packages', levelLabel: 'Severity', icon: 'shield', levels: SEVERITIES,
     none: audited.length ? 'No known vulnerabilities in what was checked.' : 'No project could be audited.' },
   filters, allVulnerabilities, {
     name: (v) => v.name,
@@ -415,12 +525,12 @@ const vulnerabilitiesView = (filters) => listView(
     level: (v, level) => v.severity === level,
     type: (v, type) => (type === 'unused' ? !v.usedBy.length : v.usedBy.length > 0 && typeOf({ dev: v.usedBy.every((u) => u.dev) }) === type),
     rank: severityRank,
-    row: (group) => vulnerabilityRow(group, true),
+    row: vulnerabilityRow,
   })
 
 /** @param {Filters} filters */
 const outdatedView = (filters) => listView(
-  { view: 'outdated', title: 'Outdated direct dependencies', levelLabel: 'Update', levels: [...BUMPS, 'deprecated'],
+  { view: 'outdated', title: 'Outdated direct dependencies', levelLabel: 'Update', icon: 'circleUp', levels: [...BUMPS, 'deprecated'],
     none: audited.length ? 'No updates found in what was checked.' : 'No project could be audited.' },
   filters, allOutdated, {
     name: (o) => o.name,
@@ -435,9 +545,9 @@ const outdatedView = (filters) => listView(
 function projectView(run) {
   const head = [
     h('h1', { tabindex: '-1' }, run.project.name, ' ', tag(run.status, STATUS[run.status])),
-    h('p', { class: 'path' }, run.project.path),
+    h('p', { class: 'path' }, labelled('folder', 'Project folder:', run.project.path)),
   ]
-  if (!run.ok) return [...head, h('div', { class: 'notice failed' }, h('p', {}, h('b', {}, 'This project was not audited.'), ' Nothing is known about its dependencies.'), h('p', {}, run.error))]
+  if (!run.ok) return [...head, h('div', { class: 'notice failed' }, h('p', {}, icon('circleX'), h('b', {}, 'This project was not audited.'), ' Nothing is known about its dependencies.'), h('p', {}, run.error))]
 
   const { result } = run
   const warnings = warningsOf(run)
@@ -448,18 +558,18 @@ function projectView(run) {
   const more = addRows(list, vulnerabilities, (group) => vulnerabilityRow(group, false))
   return [
     ...head,
-    result.source && h('p', { class: 'path' }, `Audited: latest ${result.source.branch} at ${result.source.commit.slice(0, 7)} from origin`),
-    h('p', { class: 'path' }, 'Markdown for AI agents: ', run.report),
+    result.source && h('p', { class: 'path' }, labelled('branch', 'Audited commit, the latest from origin:', result.source.branch, ' ', h('code', {}, result.source.commit.slice(0, 7)))),
+    h('p', { class: 'path' }, labelled('bot', 'Markdown for AI agents:', run.report)),
     updateNotice(run),
-    warnings.length > 0 && h('div', { class: 'notice' }, h('h2', {}, 'Not fully checked'), h('ul', {}, ...warnings.map((w) => h('li', {}, w)))),
-    h('h2', {}, `Vulnerable packages (${vulnerabilities.length}${vulnerabilities.length < result.vulnerabilities.length ? `, in ${result.vulnerabilities.length} versions` : ''})`),
+    warnings.length > 0 && h('div', { class: 'notice' }, h('h2', {}, icon('triangle'), 'Not fully checked'), h('ul', {}, ...warnings.map((w) => h('li', {}, w)))),
+    h('h2', {}, icon('shield'), `Vulnerable packages (${vulnerabilities.length}${vulnerabilities.length < result.vulnerabilities.length ? `, in ${result.vulnerabilities.length} versions` : ''})`),
     vulnerabilities.length ? list : h('p', {}, warnings.length ? 'No known vulnerabilities in what was checked.' : 'No known vulnerabilities.'),
     more,
-    h('h2', {}, `Outdated direct dependencies (${newer.length})`),
+    h('h2', {}, icon('circleUp'), `Outdated direct dependencies (${newer.length})`),
     newer.length ? outdatedTable(newer, 'Outdated direct dependencies', false) : h('p', {}, warnings.length ? 'No updates found in what was checked.' : 'Everything is up to date.'),
-    outdated.some((e) => e.item.deprecated) && h('h2', {}, 'Deprecated'),
+    outdated.some((e) => e.item.deprecated) && h('h2', {}, icon('archive'), 'Deprecated'),
     outdated.some((e) => e.item.deprecated) && deprecations(outdated, false),
-    h('h2', {}, 'Workspaces'),
+    h('h2', {}, icon('tree'), 'Workspaces'),
     table('Workspaces', ['Workspace', 'Package manager', 'Checks available'],
       result.roots.flatMap((root) => root.workspaces.map((workspace) => ({ root, workspace }))),
       ({ root, workspace }) => [join(root.path, workspace.path), root.pm, h('td', { class: 'long' }, workspace.scripts.join(', ') || '-')]),
@@ -469,13 +579,32 @@ function projectView(run) {
 /* ---------- Page ---------- */
 
 const view = h('main')
-/** @type {[string, string][]} */
-const VIEWS = [['', 'Projects'], ['vulnerabilities', 'Vulnerabilities'], ['outdated', 'Outdated']]
-const links = VIEWS.map(([name, text]) => h('a', { href: hashFor(name) }, text))
+/** @type {[string, string, IconName][]} */
+const VIEWS = [['', 'Projects', 'folder'], ['vulnerabilities', 'Vulnerabilities', 'shield'], ['outdated', 'Outdated', 'circleUp']]
+const links = VIEWS.map(([name, text, symbol]) => h('a', { href: hashFor(name) }, icon(symbol), h('span', { class: 'label', 'data-text': text }, text)))
+/** "5 minutes ago", in the largest unit that fits. @param {string} date */
+function ago(date) {
+  const minutes = Math.floor((Date.now() - Date.parse(date)) / 60_000)
+  if (minutes < 1) return 'just now'
+  const format = new Intl.RelativeTimeFormat('en')
+  if (minutes < 60) return format.format(-minutes, 'minute')
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? format.format(-hours, 'hour') : format.format(-Math.floor(hours / 24), 'day')
+}
+const time = h('time', { datetime: data.date, title: new Date(data.date).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' }) }, ago(data.date))
+// The page may stay open for hours. Browsers slow timers down in background tabs and stop them during sleep.
+const refreshTime = () => { time.textContent = ago(data.date) }
+setInterval(refreshTime, 30_000)
+document.addEventListener('visibilitychange', refreshTime)
 document.body.append(
   h('header', {}, h('span', { class: 'title' }, 'Dependency audit'), h('nav', { 'aria-label': 'Views' }, ...links),
-    h('time', { datetime: data.date }, new Date(data.date).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' }))),
+    time),
   view)
+
+/** The other tab opens in the same view, grouped or list. @param {string} layout */
+function keepView(layout) {
+  VIEWS.forEach(([name], i) => name && links[i]?.setAttribute('href', hashFor(name, { view: layout })))
+}
 
 function render() {
   const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)

@@ -7,19 +7,20 @@ import type { Hint } from './layout.ts'
 import { move, scrolled, scrollTo, toggle, toggleAll, triState } from './list.ts'
 import { removeScreen } from './remove.ts'
 import { ago, lastAudit, MARKS, type LastAudit } from './status.ts'
-import { cut, pad, width, wrap, type Line, type Span } from './text.ts'
+import { pad, width, wrap, type Line, type Style } from './text.ts'
 
 const BOX = { none: '[ ]', some: '[-]', all: '[x]' }
 const QUIT: Hint = { key: 'q', label: 'quit' }
 const ADD: Hint = { key: 'n', label: 'add project' }
 
-/** Widths of the name, path and last audit columns; a column of 0 is left out. */
-export function columnWidths(space: number, names: number, paths: number, audits: number, shortAudits: number) {
-  const audit = names + 2 + audits <= space ? audits : shortAudits
+/** Widths of the name, path, last audit and date columns; a column of 0 is left out. */
+export function columnWidths(space: number, names: number, paths: number, audit: number, dates: number) {
+  const date = dates && names + audit + dates + 4 <= space ? dates : 0
+  const rest = date ? space - date - 2 : space
   // A status cut in half could mislead, so the name gives way first.
-  const name = Math.min(names, Math.max(4, space - audit - 2))
-  const path = Math.min(paths, space - name - audit - 4)
-  return { name, path: path >= 10 ? path : 0, audit }
+  const name = Math.min(names, Math.max(4, rest - audit - 2))
+  const path = Math.min(paths, rest - name - audit - 4)
+  return { name, path: path >= 10 ? path : 0, audit, date }
 }
 
 export function projectsScreen(app: App): Screen & { load(focus?: string): Promise<void> } {
@@ -54,24 +55,23 @@ export function projectsScreen(app: App): Screen & { load(focus?: string): Promi
     const names = app.projects.map((p) => p.name)
     const cells = app.projects.map((project) => {
       const audit = audits.get(project.name)
-      if (!audit) return { project, style: 'dim' as const, brief: '…', full: '…' }
+      if (!audit) return { project, style: 'dim' as const, status: '…', date: '' }
       const [symbol, style] = MARKS[audit.state]
-      const brief = `${symbol} ${audit.text}`
-      return { project, style, brief, full: audit.date ? `${brief}, ${ago(audit.date)}` : brief }
+      return { project, style, status: `${symbol} ${audit.text}`, date: audit.date ? ago(audit.date) : '' }
     })
     const all = `All (${names.length})`
     const longest = (texts: string[]) => Math.max(...texts.map(width))
     const size = columnWidths(columns - 8, longest([...names, all]), longest(app.projects.map((p) => short(p.path))),
-      longest([...cells.map((c) => c.full), 'Last audit']), longest([...cells.map((c) => c.brief), 'Last audit']))
-    const line = (index: number, box: string, name: string, path: string, audit: Span): Line => [
+      longest([...cells.map((c) => c.status), 'Last audit']), cells.some((c) => c.date) ? longest([...cells.map((c) => c.date), 'When']) : 0)
+    const line = (index: number, box: string, name: string, path: string, status: string, style: Style, date: string): Line => [
       ' ', index === cursor ? ['❯', ['cyan', 'bold']] : ' ', ' ', index === cursor ? [box, ['cyan', 'bold']] : box, ' ',
       index === cursor || index === 0 ? [pad(name, size.name), 'bold'] : pad(name, size.name),
-      ...(size.path ? ['  ', [pad(path, size.path), 'dim'] as const] : []), '  ', audit,
+      ...(size.path ? ['  ', [pad(path, size.path), 'dim'] as const] : []), '  ', [pad(status, size.audit), style],
+      ...(size.date ? ['  ', [pad(date, size.date), 'dim'] as const] : []),
     ]
-    const header = line(0, BOX[triState(names, app.selected)], all, 'Folder', ['Last audit', 'dim'])
-    const items = cells.map(({ project, style, brief, full }, i) =>
-      line(i + 1, app.selected.has(project.name) ? BOX.all : BOX.none, project.name, short(project.path),
-        [width(full) <= size.audit ? full : cut(brief, size.audit), style]))
+    const header = line(0, BOX[triState(names, app.selected)], all, 'Folder', 'Last audit', 'dim', 'When')
+    const items = cells.map(({ project, style, status, date }, i) =>
+      line(i + 1, app.selected.has(project.name) ? BOX.all : BOX.none, project.name, short(project.path), status, style, date))
     if (rows < 2) return [[header, ...items][cursor]!]
     page = rows - 1
     offset = scrollTo(offset, cursor - 1, items.length, page)
