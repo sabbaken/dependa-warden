@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -15,7 +15,7 @@ const { embedJson, renderPage } = await import('../src/html.ts')
 const { projectStatus } = await import('../src/report.ts')
 const { fetchPackument } = await import('../src/registry.ts')
 const { runAudit } = await import('../src/run.ts')
-const { lastFailure, latestPage, latestReport } = await import('../src/store.ts')
+const { lastFailure, latestPage, latestReport, removeOldReports } = await import('../src/store.ts')
 
 const project = (name: string): Project => ({ name, path: `/projects/${name}` })
 const result = (name: string, extra: Partial<AuditResult> = {}): AuditResult => ({
@@ -102,4 +102,18 @@ test('an aborted run saves and reports nothing more', async () => {
   assert.equal(await latestReport('stopped'), null)
   assert.equal(await lastFailure(project('stopped')), null)
   assert.equal(await latestPage(), before)
+})
+
+test('only audit reports older than seven days are deleted', async () => {
+  const dir = join(home, 'reports', 'aged')
+  await mkdir(dir, { recursive: true })
+  const old = '2025-03-01T11-59-59-999Z'
+  const recent = '2025-03-01T12-00-00-000Z'
+  const kept = [`${recent}-audit.json`, `${recent}-audit.md`, `${recent}-failed.json`, `${old}-fix.log`, '2020-notes-audit.md']
+  for (const name of [...kept, `${old}-audit.json`, `${old}-audit.md`, `${old}-failed.json`]) await writeFile(join(dir, name), '')
+  for (const date of [old, recent]) await writeFile(join(home, 'reports', `${date}-audit.html`), '')
+  await removeOldReports(Date.parse('2025-03-08T12:00:00.000Z'))
+  assert.deepEqual((await readdir(dir)).sort(), kept.sort())
+  const pages = await readdir(join(home, 'reports'))
+  assert.ok(pages.includes(`${recent}-audit.html`) && !pages.includes(`${old}-audit.html`))
 })

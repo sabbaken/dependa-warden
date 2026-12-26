@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -110,4 +110,24 @@ export async function latestPage(): Promise<string | null> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
   const last = entries.filter((e) => e.isFile() && /^\d{4}-.*-audit\.html$/.test(e.name)).map((e) => e.name).sort().at(-1)
   return last ? join(dir, last) : null
+}
+
+export const KEEP_DAYS = 7
+const REPORT = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-(audit\.(html|md|json)|failed\.json)$/
+
+/** Deletes audit reports, pages and failures older than KEEP_DAYS, by the date in their names. Leaves all other files. */
+export async function removeOldReports(now = Date.now()) {
+  const root = join(HOME, 'reports')
+  const oldest = stamp(new Date(now - KEEP_DAYS * 24 * 60 * 60 * 1000).toISOString())
+  const list = (dir: string) => readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  const clean = async (dir: string, entries: Awaited<ReturnType<typeof list>>) => {
+    for (const e of entries) if (e.isFile() && REPORT.test(e.name) && e.name < oldest) await rm(join(dir, e.name), { force: true })
+  }
+  const entries = await list(root)
+  await clean(root, entries)
+  // Links are not followed: isDirectory is false for them.
+  for (const e of entries) if (e.isDirectory()) await clean(join(root, e.name), await list(join(root, e.name)))
 }

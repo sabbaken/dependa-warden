@@ -9,7 +9,7 @@ CLI that audits dependencies across several local Node.js / JavaScript / TypeScr
 - Markdown and JSON reports are for agents, one per project. People get one self-contained HTML page per run (`src/html.ts`, `src/page/`): no network, and all data in it is untrusted.
 - `upgrader` without arguments is a full-screen interface in `src/tui/`, drawn by hand: a screen returns rows of spans, and `layout.ts` keeps the key hints at the bottom. Actions are checkboxes in `actions.ts` that may need another one first; `run.ts` runs the ticked ones. Never write to the terminal while it is open.
 - Names, paths and errors are untrusted text: put them on the screen only as spans, which `text.ts` cleans and measures.
-- User data (project list, reports) lives in `~/.upgrader`. Set `UPGRADER_HOME` to a temporary folder when testing by hand.
+- User data (project list, reports) lives in `~/.upgrader`. Every start deletes audit reports older than 7 days (`removeOldReports` in `store.ts`), but not the `-fix.log` files. Set `UPGRADER_HOME` to a temporary folder when testing by hand.
 
 Updating vulnerable dependencies (`src/fix/`, entry `fixProjects` in `fix.ts`; the interface runs it after the audit, in `src/tui/update.ts`):
 - It audits first, and works in a git worktree under `UPGRADER_HOME/worktrees` on a new branch from the remote default branch, never in the user's own checkout. It needs 2 GB of free disk space.

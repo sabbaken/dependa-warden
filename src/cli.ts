@@ -5,7 +5,7 @@ import { describeRoots, detect } from './detect.ts'
 import { openFile } from './open.ts'
 import { summarize } from './report.ts'
 import { runAudit, type ProjectRun } from './run.ts'
-import { addProject, lastFailure, latestPage, latestReport, loadProjects, removeProjects, short, type Project } from './store.ts'
+import { addProject, KEEP_DAYS, lastFailure, latestPage, latestReport, loadProjects, removeOldReports, removeProjects, short, type Project } from './store.ts'
 
 const HELP = `upgrader: audit dependencies across your Node.js projects
 
@@ -23,7 +23,7 @@ Claude Code does it in a separate copy, and you get a pull request per project.
 It is never merged for you.
 
 An audit writes one HTML page for all its projects and opens it in the browser;
---no-open only prints its path.
+--no-open only prints its path. Reports older than ${KEEP_DAYS} days are deleted at every start.
 `
 
 async function add(folders: string[]) {
@@ -81,6 +81,8 @@ async function pick(names: string[]): Promise<Project[]> {
 }
 
 async function main([command, ...args]: string[]) {
+  // Before the interface opens, because nothing may be printed while it is open.
+  await removeOldReports().catch((error: Error) => console.error(styleText('yellow', `Warning: old reports not deleted: ${error.message}`)))
   switch (command) {
     case undefined:
       if (!process.stdin.isTTY || !process.stdout.isTTY) return console.log(HELP)
