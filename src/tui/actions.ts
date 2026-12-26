@@ -2,6 +2,7 @@ import { latestPage, short } from '../store.ts'
 import type { App, Screen } from './app.ts'
 import { shortcut } from './keys.ts'
 import { move, scrolled, scrollTo, toggle } from './list.ts'
+import { noteScreen } from './note.ts'
 import { runScreen } from './run.ts'
 import { wrap, type Line, type Style } from './text.ts'
 
@@ -42,6 +43,13 @@ export function actionsScreen(app: App): Screen {
     app.notify(screen, ok ? 'The report is open in the browser.' : `Could not open the browser. Open the file yourself: ${short(path)}`, !ok)
   }
 
+  /** A saved note is always on the screen, so that it is never used unnoticed. */
+  function note(columns: number, about: boolean): Line[] {
+    if (app.note) return wrap(`Note for Claude Code: ${app.note}`, columns - 8).map((row): Line => ['       ', [row, 'yellow']])
+    if (!about || !app.ticked.has('update')) return []
+    return wrap('Press n to add a note for this run, for example what not to update.', columns - 8).map((row): Line => ['       ', [row, 'dim']])
+  }
+
   function item(action: Action, i: number, columns: number, about: boolean): Line[] {
     const locked = isLocked(action, app.ticked)
     const style: Style | null = i === cursor ? ['cyan', 'bold'] : locked ? 'dim' : null
@@ -50,13 +58,16 @@ export function actionsScreen(app: App): Screen {
       ...wrap(`${action.label}${locked ? ` (locked: ${action.locked})` : ''}`, columns - 8).map((row, n): Line => (n
         ? ['       ', paint(row)] : [' ', paint(i === cursor ? '❯' : ' '), ' ', paint(app.ticked.has(action.id) ? '[x]' : '[ ]'), ' ', paint(row)])),
       ...(about ? wrap(action.about, columns - 8).map((row): Line => ['       ', [row, 'dim']]) : []),
+      ...(action.id === 'update' ? note(columns, about) : []),
     ]
   }
 
   const screen: Screen = {
     title: 'Action',
     hints: () => [
-      { key: 'Space', label: 'tick' }, { key: 'Enter', label: 'run' }, { key: 'Esc', label: 'back' }, { key: 'q', label: 'quit' },
+      { key: 'Space', label: 'tick' }, { key: 'Enter', label: 'run' },
+      ...(app.ticked.has('update') ? [{ key: 'n', label: app.note ? 'edit note' : 'add note' }] : []),
+      { key: 'Esc', label: 'back' }, { key: 'q', label: 'quit' },
       ...(page ? [{ key: 'o', label: 'open latest report' }] : []), { key: '↑↓', label: 'move' },
     ],
     body(columns, rows) {
@@ -84,7 +95,10 @@ export function actionsScreen(app: App): Screen {
       if (name === 'q') return void app.leave()
       if (name === 'escape' || name === 'left') return app.home()
       if (name === 'o' && page) return void openPage(page)
-      if (name === 'space') {
+      if (name === 'n') {
+        if (app.ticked.has('update')) app.show(noteScreen(app, screen))
+        else app.notify(screen, 'The note is for the update. Tick the update first.', true)
+      } else if (name === 'space') {
         if (isLocked(action, app.ticked)) app.notify(screen, 'Locked: tick the audit first. It finds what has to be updated.', true)
         app.ticked = toggleAction(app.ticked, action)
       } else if (name === 'enter') {

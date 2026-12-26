@@ -26,12 +26,12 @@ const wordStart = (all: string[], at: number) => {
   return to
 }
 
-/** The field after a key press. Keys that mean nothing here change nothing. */
-export function edit(state: Field, key: Key): Field {
+/** The field after a key press. Keys that mean nothing here change nothing. `pasted` turns pasted text into what to insert. */
+export function edit(state: Field, key: Key, pasted = pastedPath): Field {
   const all = graphemes(state.text)
   const { at } = state
   const without = (from: number, to: number): Field => ({ text: [...all.slice(0, from), ...all.slice(to)].join(''), at: from })
-  if (key.name === 'paste') return insert(state, pastedPath(key.text))
+  if (key.name === 'paste') return insert(state, pasted(key.text))
   if (key.ctrl) {
     switch (key.name) {
       case 'a': return { ...state, at: 0 }

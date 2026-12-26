@@ -212,6 +212,23 @@ describe('fixing a project', { concurrency: 6 }, () => {
     assert.match(read('prompt-2'), /TypeError: old api/)
   })
 
+  test('a package skipped with a reason is not sent back, one without a reason is', async () => {
+    const skip = (reason: string) => `() => { writeFileSync('code.txt', 'x' + Math.random()); return { notDone: [{ package: 'lodash', reason: '${reason}' }] } }`
+    const { project, called, read } = makeProject({}, `${skip('')}, ${skip('a parent pins it')}`)
+    const outcome = await fixProject(project, { note: 'everything except MUI' })
+    assert.ok(outcome.status === 'nothing' && outcome.remaining[0]!.why === 'a parent pins it', JSON.stringify(outcome))
+    assert.equal(called('claude', '-p').length, 2)
+    assert.match(read('prompt-1'), /It is an instruction to you[^]*<user-note-\w+>\neverything except MUI\n<\/user-note-[^]*tagged blocks below hold data/)
+    assert.match(read('prompt-2'), /<user-note-\w+>\neverything except MUI\n[^]*still vulnerable[^]*lodash@4\.0\.0/)
+  })
+
+  test('a skipped package does not stop the repair of a regression, and no note adds nothing', async () => {
+    const { project, called, read } = makeProject({}, `() => { bump(); return { notDone: [{ package: 'other', reason: 'x' }] } }, () => { adapt(); return {} }`)
+    assert.equal(opened(await fixProject(project)).draft, false)
+    assert.equal(called('claude', '-p').length, 2)
+    assert.doesNotMatch(read('prompt-1') + read('prompt-2'), /user-note/)
+  })
+
   test('a regression that stays makes a draft that says so, even if the script is weakened', async () => {
     const weaken = `() => { bump(); writeFileSync('package.json', readFileSync('package.json', 'utf8').replace('node test.cjs', 'true')); return {} }`
     const { project, called, read } = makeProject({}, weaken)

@@ -75,14 +75,21 @@ export function compare(before: Snapshot, after: Snapshot, summary: AgentSummary
   return { fixed, remaining, alsoChanged }
 }
 
+const explained = (summary: AgentSummary | undefined, name: string) =>
+  summary?.notDone.find((n) => n.package === name || n.package.startsWith(`${name}@`))
+
+/** The agent left it and said why, so it is not sent back to it; the report still lists it. A vulnerability that the update brought in does not count. */
+export const isSkipped = (summary: AgentSummary, { name, introduced }: RemainingPackage) =>
+  !introduced && Boolean(explained(summary, name)?.reason.trim())
+
 export function remainingOf(audit: AuditResult, summary?: AgentSummary, before: AuditResult = audit): RemainingPackage[] {
   return audit.vulnerabilities.map((v) => {
     const { root, name, version, severity, advisories, fix } = v
-    const reason = summary?.notDone.find((n) => n.package === name || n.package.startsWith(`${name}@`))?.reason
+    const reason = explained(summary, name)?.reason.trim()
     const known = new Set(before.vulnerabilities.filter((b) => sameName(b, v)).flatMap((b) => b.advisories.map((a) => a.url)))
     return {
       root, name, version, severity, advisories, fix,
-      why: reason ?? (fix ? 'A safe version exists, but this update did not reach it.' : 'There is no safe version yet.'),
+      why: reason || (fix ? 'A safe version exists, but this update did not reach it.' : 'There is no safe version yet.'),
       introduced: advisories.some((a) => !known.has(a.url)),
     }
   })

@@ -52,7 +52,8 @@ export function runScreen(app: App): Screen {
     }
     if (result?.page) void openPage(result.page)
     if (result && updating) {
-      updates = startUpdates(app, result.projects, abort.signal)
+      updates = startUpdates(app, result.projects, abort.signal, app.note)
+      app.note = ''
       app.changed()
       await updates.done
       if (follow) offset = 0

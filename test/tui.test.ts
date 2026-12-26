@@ -278,7 +278,7 @@ test('only files and GitHub pages can be opened', () => {
 })
 
 /** The run screen in the middle of an update: "a" has a safe version, "b" too, the audit of "c" failed. */
-async function startUpdate() {
+async function startUpdate(note = '') {
   let options: Parameters<typeof import('../src/fix/fix.ts').fixProjects>[1] = {}
   let queue: string[] = []
   let end = { resolve: () => {}, reject: (_: unknown) => {} }
@@ -295,11 +295,18 @@ async function startUpdate() {
       return new Promise((resolve, reject) => { end = { resolve: () => resolve([]), reject } })
     },
   })
-  t.press('a', 'enter', 'space', 'down', 'space', 'enter')
+  t.press('a', 'enter', 'space', 'down', 'space')
+  if (note) {
+    t.press('n')
+    t.app.press(key('paste', { text: note }))
+    t.press('enter')
+    assert.match(t.screen(), /❯ \[x\] Update/)
+  }
+  t.press('enter')
   await t.until('Updating')
   const find = (name: string) => ({ name: names.find((n) => n === name)!, path: `/p/${name}` })
   return {
-    ...t, queue: () => queue, signal: () => (options as FixOptions).signal!,
+    ...t, queue: () => queue, signal: () => (options as FixOptions).signal!, note: () => (options as FixOptions).note,
     step: (name: string, step: Step, detail = '', round?: number) => options!.onProgress!({ project: find(name), step, detail, ...(round ? { round } : {}) }),
     outcome: (name: string, outcome: object) => options!.onOutcome!({ project: find(name), log: null, ...outcome } as FixOutcome),
     finish: () => end.resolve(), abort: (error?: Error) => end.reject(error ?? options!.signal!.reason),
@@ -327,6 +334,32 @@ test('the update follows the audit, shows its progress and ends with pull reques
   assert.deepEqual(t.calls.opened.slice(1), [url(1), url(2)])
   t.press('q')
   assert.deepEqual(t.calls.printed, [`Pull request for a: ${url(1)}`])
+})
+
+test('the note goes to one update only', async () => {
+  const t = await startUpdate("'all'\nexcept MUI")
+  assert.equal(t.note(), "'all' except MUI")
+  assert.equal(t.app.note, '')
+  t.finish()
+})
+
+test('the note can be written only for a ticked update, and is shown, cancelled and removed', async () => {
+  const t = await start()
+  t.press('a', 'enter', 'n')
+  assert.match(t.screen(), /Tick the update first/)
+  t.press('space', 'down', 'space')
+  assert.match(footerOf(t.screen()), /n add note/)
+  t.press('n', 'q', 'n', 'enter')
+  assert.match(t.screen(), /Note for Claude Code: qn/)
+  assert.match(footerOf(t.screen()), /n edit note/)
+  t.press('n', 'x', 'escape')
+  assert.equal(t.app.note, 'qn')
+  Object.assign(t.size, { columns: 40, rows: 10 })
+  assert.match(t.screen(), /Note for Claude Code: qn/)
+  t.press('n', 'backspace', 'backspace', 'enter')
+  assert.equal(t.app.note, '')
+  assert.doesNotMatch(t.screen(), /Note for/)
+  assert.equal(t.calls.quit, 0)
 })
 
 test('the project in progress stays visible until the user scrolls away', async () => {

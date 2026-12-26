@@ -7,8 +7,8 @@ import { cut, pad, width, wrap, type Line } from './text.ts'
 
 export type Updates = ReturnType<typeof startUpdates>
 
-/** Updates the projects in which the audit found a vulnerability with a safe version, one after another. */
-export function startUpdates(app: App, runs: ProjectRun[], signal: AbortSignal) {
+/** Updates the projects in which the audit found a vulnerability with a safe version, one after another. `note` is what the user tells Claude Code. */
+export function startUpdates(app: App, runs: ProjectRun[], signal: AbortSignal, note: string) {
   const queue = runs.filter((r) => !skipReason(r)).map((r) => r.project)
   const outcomes = new Map<string, { outcome: FixOutcome; took: number }>()
   let now: FixProgress | null = null
@@ -24,7 +24,7 @@ export function startUpdates(app: App, runs: ProjectRun[], signal: AbortSignal) 
     try {
       if (queue.length) {
         await app.host.fixProjects(queue, {
-          signal,
+          signal, note,
           onProgress(progress) {
             if (now?.project.name !== progress.project.name) since = Date.now()
             publishing = progress.step === 'publish' || (progress.step === 'cleanup' && publishing)

@@ -4,7 +4,7 @@ import { detect } from '../detect.ts'
 import { HOME, type Project } from '../store.ts'
 import { openAgent } from './agent.ts'
 import { checkLabel, openPackages, selectChecks, type CheckRun } from './checks.ts'
-import { compare, findReviewFirst, readInstalled, remainingOf, type Snapshot } from './compare.ts'
+import { compare, findReviewFirst, isSkipped, readInstalled, remainingOf, type Snapshot } from './compare.ts'
 import { cleanEnv, MINUTE, openLog, run, type Log } from './process.ts'
 import { firstPrompt, nextPrompt } from './prompt.ts'
 import { commitMessage, pullRequestBody, pullRequestTitle } from './pull-request.ts'
@@ -17,6 +17,8 @@ export interface FixOptions {
   onProgress?: (progress: FixProgress) => void
   /** Stops all programs and removes the worktree; the promise then rejects. Has no effect once the branch is being pushed. */
   signal?: AbortSignal
+  /** What the user tells the agent for this run, such as packages to leave alone. */
+  note?: string
 }
 
 type Ending = FixOutcome extends infer O ? (O extends FixOutcome ? Omit<O, 'project' | 'log' | 'leftover'> : never) : never
@@ -25,7 +27,7 @@ type Report = (step: Step, detail: string, round?: number) => void
 /** Updates the project's vulnerable dependencies in a separate worktree and opens a pull request. Prints nothing.
  *  Rejects only when aborted, with the reason of the signal or with an error if the worktree could not be removed.
  *  Wait for that before leaving the program, or the worktree stays behind. */
-export async function fixProject(project: Project, { onProgress = () => {}, signal }: FixOptions = {}): Promise<FixOutcome> {
+export async function fixProject(project: Project, { onProgress = () => {}, signal, note = '' }: FixOptions = {}): Promise<FixOutcome> {
   signal?.throwIfAborted()
   let step = 'preflight' as Step
   let log: Log | null = null
@@ -48,7 +50,7 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
     report('preflight', 'Checking git, GitHub and Claude')
     log = await openLog(project.name)
     repo = await openRepo(project, log, signal)
-    ending = await work(project, repo, log, report, signal)
+    ending = await work(project, repo, log, report, note.trim(), signal)
     await cleanup()
   } catch (error) {
     // A push that began before the stop may have left a branch on GitHub, so its failure is an outcome to report.
@@ -72,7 +74,7 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
   return { project, log: log?.path ?? null, leftover, ...ending }
 }
 
-async function work(project: Project, repo: Repo, log: Log, report: Report, signal?: AbortSignal): Promise<Ending> {
+async function work(project: Project, repo: Repo, log: Log, report: Report, note: string, signal?: AbortSignal): Promise<Ending> {
   const target = await repo.preflight()
   if (target.existing) return { status: 'existing', url: target.existing }
   await checkClaude(project, log, signal)
@@ -116,7 +118,7 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, sign
     dir, commonDir: await repo.commonDir(), caches: await packages.caches(), log, signal,
     commands: [...packages.commands.values()].map((c) => c.join(' ')),
   })
-  let prompt = firstPrompt(vulnerabilities, baseline, packages.commands)
+  let prompt = firstPrompt(vulnerabilities, baseline, packages.commands, note)
   let tree = (await repo.git(['rev-parse', 'HEAD^{tree}'])).trim()
   let summary: AgentSummary = { codeChanges: [], reviewerNotes: [], notDone: [] }
   let stopped = ''
@@ -151,9 +153,9 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, sign
     verified = { after, install, runs }
 
     const regressions = install ? [] : runs.filter((c, i) => baseline[i]!.state === 'passed' && c.state !== 'passed')
-    const remaining = compare(before, after, summary).remaining.filter((r) => r.fix)
+    const remaining = compare(before, after, summary).remaining.filter((r) => r.fix && !isSkipped(summary, r))
     if (!install && !regressions.length && !remaining.length) break
-    prompt = nextPrompt({ install, regressions, remaining })
+    prompt = nextPrompt({ install, regressions, remaining }, note)
   }
 
   const result = verified && compare(before, verified.after, summary)
@@ -161,7 +163,7 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, sign
     const reasons = summary.notDone.map((n) => `${n.package}: ${n.reason}`).join('; ')
     return {
       status: 'nothing', reason: 'no-improvement', warnings: verified?.after.audit.warnings ?? warnings,
-      message: `The agent could not remove any vulnerability. ${reasons || 'It gave no reason, see the log.'}`,
+      message: `No vulnerability was removed. ${reasons || 'The agent gave no reason, see the log.'}`,
       remaining: result?.remaining ?? remainingOf(before.audit, summary),
     }
   }

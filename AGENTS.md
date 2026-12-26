@@ -15,6 +15,8 @@ Updating vulnerable dependencies (`src/fix/`, entry `fixProjects` in `fix.ts`; t
 - It audits first, and works in a git worktree under `UPGRADER_HOME/worktrees` on a new branch from the remote default branch, never in the user's own checkout. It needs 2 GB of free disk space.
 - The result is a pull request, a draft if a check that passed before now fails or cannot run. The CLI pushes only its own new branch; it never merges.
 - Claude Code changes the files. It does not commit, push or call GitHub: its permissions and the sandbox settings in `agent.ts` prevent that, never loosen them to `bypassPermissions`.
+- The user can add a note for one run (`note.ts` in the interface). The agent gets it as an instruction, apart from the untrusted data.
+- The agent may skip a package if it gives a reason (the note, or no safe way to update). It is not sent back to that package, but the report still lists it as vulnerable with the reason.
 - Trust the audits, installs and checks that the CLI runs before and after, not what the agent says. Checks run with their original commands even if the script was changed.
 - Everything in the pull request text is untrusted and public: build it with `text.ts`, which escapes it and removes local paths and secrets.
 - Programs run through `process.ts`: no shell with inserted values, no prompts, and an abort or timeout stops the whole process tree.

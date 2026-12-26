@@ -40,6 +40,8 @@ export class App {
   readonly failed = new Set<string>()
   /** What to do with the selected projects. */
   ticked: ReadonlySet<ActionId> = new Set()
+  /** What the user tells Claude Code for the next update; empty if nothing. Used once. */
+  note = ''
   /** True once the program only waits for a cleanup before it ends. */
   leaving = false
   /** What the user must still find after the interface is gone. */
