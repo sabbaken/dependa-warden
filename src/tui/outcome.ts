@@ -1,5 +1,6 @@
 import { checkLabel } from '../fix/checks.ts'
-import type { FixOutcome, Step } from '../fix/types.ts'
+import { targetNames } from '../fix/scope.ts'
+import type { FixOutcome, Goal, Step } from '../fix/types.ts'
 import type { ProjectRun } from '../run.ts'
 import { short } from '../store.ts'
 import type { Style } from './text.ts'
@@ -25,27 +26,45 @@ export function duration(ms: number): string {
 const unchecked = (warnings: string[]) =>
   (warnings.length ? [`${count(new Set(warnings).size, 'warning')}: not everything was checked.`] : [])
 
-/** Why the project is not updated after its audit; null if there is something to update. */
-export function skipReason(run: ProjectRun): View | null {
-  if (!run.ok) return { mark: ['✗', 'red'], word: 'NOT UPDATED: audit failed', lines: [] }
-  const { vulnerabilities, warnings } = run.result
-  if (vulnerabilities.some((v) => v.fix)) return null
-  if (vulnerabilities.length) {
-    return { mark: ['!', 'red'], word: 'NOT UPDATED: no safe version yet', lines: [`Still vulnerable: ${count(vulnerabilities.length, 'package')}.`, ...unchecked(warnings)] }
+const SHOWN = 6
+const some = (names: string[], separator = ', ') =>
+  `${names.slice(0, SHOWN).join(separator)}${names.length > SHOWN ? `${separator}and ${names.length - SHOWN} more` : ''}`
+
+/** The findings that are not updated for this goal, and why: they may break and are skipped, or have no safe version. */
+export function leftOut({ result }: ProjectRun & { ok: true }, goal: Goal, skipBreaking: boolean): View | null {
+  const names = (skip: boolean) => targetNames(result, { goal, package: null, skipBreaking: skip })
+  const wanted = names(skipBreaking)
+  const risky = names(false).filter((name) => !wanted.includes(name))
+  const hopeless = goal === 'safe' ? [...new Set(result.vulnerabilities.filter((v) => !v.fix).map((v) => v.name))] : []
+  if (!risky.length && !hopeless.length) return null
+  return {
+    mark: goal === 'safe' ? ['!', 'red'] : ['!', 'yellow'],
+    word: `NOT UPDATED: ${risky.length ? 'may break' : 'no safe version yet'}`,
+    lines: [
+      ...(risky.length ? [`Skipped, may break: ${some(risky)}.`] : []),
+      ...(hopeless.length ? [`Still vulnerable, no safe version yet: ${some(hopeless)}.`] : []), ...unchecked(result.warnings),
+    ],
   }
-  return warnings.length ? { mark: ['?', 'yellow'], word: 'NOT UPDATED: audit incomplete', lines: ['No vulnerabilities found so far.', ...unchecked(warnings)] }
-    : { mark: ['✓', 'green'], word: 'nothing to update', lines: [] }
 }
 
-const SHOWN = 6
+/** Why the project is not updated for this goal after its audit; null if there is something to update. */
+export function skipReason(run: ProjectRun, goal: Goal, skipBreaking = false): View | null {
+  if (!run.ok) return { mark: ['✗', 'red'], word: 'NOT UPDATED: audit failed', lines: [] }
+  if (targetNames(run.result, { goal, package: null, skipBreaking }).length) return null
+  const { warnings } = run.result
+  return leftOut(run, goal, skipBreaking) ?? (warnings.length
+    ? { mark: ['?', 'yellow'], word: 'NOT UPDATED: audit incomplete', lines: [`No ${goal === 'safe' ? 'vulnerabilities' : 'newer versions'} found so far.`, ...unchecked(warnings)] }
+    : { mark: ['✓', 'green'], word: 'nothing to update', lines: [] })
+}
 
 export function outcomeView(outcome: FixOutcome): View {
   const log = outcome.log ? [`Log: ${short(outcome.log)}`] : []
   switch (outcome.status) {
     case 'opened': {
-      const { fixed, remaining, draftReasons, warnings, checks } = outcome.report
+      const { fixed, upgrade, remaining, draftReasons, warnings, checks } = outcome.report
       const useless = checks.filter((c) => c.before !== 'passed').map(checkLabel)
-      const names = [...new Set(fixed.map((f) => `${f.name} ${f.from} → ${f.to.join(', ') || 'removed'}`))]
+      const names = [...new Set(upgrade ? upgrade.upgraded.map((u) => `${u.name} ${u.from} → ${u.to}`)
+        : fixed.map((f) => `${f.name} ${f.from} → ${f.to.join(', ') || 'removed'}`))]
       const ready = !outcome.draft && !draftReasons.length
       return {
         mark: ready ? ['✓', 'green'] : ['!', 'yellow'],
@@ -53,7 +72,8 @@ export function outcomeView(outcome: FixOutcome): View {
         url: outcome.url,
         lines: [
           ...draftReasons.map((reason) => `Not ready: ${reason}`),
-          `Updated: ${names.slice(0, SHOWN).join('; ')}${names.length > SHOWN ? `; and ${names.length - SHOWN} more` : ''}`,
+          `Updated: ${some(names, '; ')}`,
+          ...(upgrade?.behind.length ? [`Not at the latest version: ${count(upgrade.behind.length, 'package')}, see the pull request.`] : []),
           ...(remaining.length ? [`Still vulnerable: ${count(remaining.length, 'package')}, see the pull request.`] : []),
           ...(useless.length ? [`Did not pass before the update either, so not verified: ${useless.join(', ')}.`, ...log] : []),
           ...unchecked(warnings),
@@ -62,15 +82,17 @@ export function outcomeView(outcome: FixOutcome): View {
     }
     case 'existing':
       return { mark: ['!', 'yellow'], word: 'NOT UPDATED: earlier pull request is open', url: outcome.url, lines: ['Merge or close it first, then update again.'] }
+    case 'included':
+      return { mark: ['✓', 'green'], word: `included in the pull request of ${outcome.by}`, url: outcome.url, lines: [] }
     case 'nothing': {
       const { reason, message, remaining, warnings } = outcome
-      const nothing = reason === 'no-vulnerabilities'
+      const nothing = reason === 'no-vulnerabilities' || reason === 'up-to-date'
       return {
         mark: warnings.length ? ['?', 'yellow'] : nothing ? ['✓', 'green'] : ['!', 'red'],
         word: nothing && !warnings.length ? 'nothing to update' : 'NOT UPDATED',
         lines: [
           // The audit before looked at the user's folder, the update at the branch on GitHub.
-          nothing ? 'No known vulnerabilities on the default branch on GitHub; your folder differs from it.' : message,
+          reason === 'no-vulnerabilities' && !outcome.package ? 'No known vulnerabilities on the default branch on GitHub; your folder differs from it.' : message,
           ...(remaining.length ? [`Still vulnerable: ${count(remaining.length, 'package')}.`] : []), ...unchecked(warnings),
           ...(reason === 'no-improvement' ? log : []),
         ],

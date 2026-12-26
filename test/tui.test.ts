@@ -209,7 +209,7 @@ const okRun = (name: string, extra: Partial<AuditResult>): ProjectRun => ({ proj
 const url = (n: number) => `https://github.com/acme/shop/pull/${n}`
 const report = (extra: Partial<FixReport> = {}): FixReport => ({
   fixed: [{ root: '.', name: 'x', from: '1.0.0', to: ['1.0.1'], severity: 'high', advisories: [], direct: true, dev: false }],
-  remaining: [], alsoChanged: [], checks: [], summary: { codeChanges: [], reviewerNotes: [], notDone: [] }, draftReasons: [], reviewFirst: [], warnings: [], ...extra,
+  package: null, upgrade: null, remaining: [], alsoChanged: [], checks: [], summary: { codeChanges: [], reviewerNotes: [], notDone: [] }, draftReasons: [], reviewFirst: [], warnings: [], ...extra,
 })
 const project = { name: 'a', path: '/p/a' }
 
@@ -245,7 +245,7 @@ test('the action screen shows the lock in words and keeps the ticks', async () =
 })
 
 test('only projects with a safe version are updated, and an incomplete audit is never fine', () => {
-  const word = (run: ProjectRun) => skipReason(run)?.word ?? null
+  const word = (run: ProjectRun) => skipReason(run, 'safe')?.word ?? null
   assert.equal(word(okRun('a', { vulnerabilities: [vulnerable(null), vulnerable('2.0.0')], warnings: ['x'] })), null)
   assert.equal(word(okRun('a', { vulnerabilities: [vulnerable(null)] })), 'NOT UPDATED: no safe version yet')
   assert.equal(word(okRun('a', { warnings: ['x'] })), 'NOT UPDATED: audit incomplete')
@@ -256,7 +256,7 @@ test('only projects with a safe version are updated, and an incomplete audit is 
 test('outcomes say what the user has to know', () => {
   const remaining = [{ ...vulnerable(null), why: '', introduced: false }]
   const text = (outcome: Record<string, unknown>) => {
-    const view = outcomeView({ project, log: '/log', ...outcome } as FixOutcome)
+    const view = outcomeView({ project, goal: 'safe', package: null, log: '/log', ...outcome } as FixOutcome)
     return [view.mark[0], view.word, view.url, ...view.lines].join('\n')
   }
   assert.equal(text({ status: 'opened', url: url(1), draft: false, report: report() }), `✓\npull request opened\n${url(1)}\nUpdated: x 1.0.0 → 1.0.1`)
@@ -290,8 +290,8 @@ async function startUpdate(note = '', updatePage: Host['updatePage'] = async () 
       runs.forEach((r) => onProgress!(r))
       return { date: '', projects: runs, page: '/reports/page.html' }
     },
-    fixProjects: (projects, given) => {
-      queue = projects.map((p) => p.name)
+    fixProjects: (tasks, given) => {
+      queue = tasks.map((t) => t.project.name)
       options = given!
       return new Promise((resolve, reject) => { end = { resolve: () => resolve([]), reject } })
     },
@@ -308,8 +308,8 @@ async function startUpdate(note = '', updatePage: Host['updatePage'] = async () 
   const find = (name: string) => ({ name: names.find((n) => n === name)!, path: `/p/${name}` })
   return {
     ...t, queue: () => queue, signal: () => (options as FixOptions).signal!, note: () => (options as FixOptions).note,
-    step: (name: string, step: Step, detail = '', round?: number) => options!.onProgress!({ project: find(name), step, detail, ...(round ? { round } : {}) }),
-    outcome: (name: string, outcome: object) => options!.onOutcome!({ project: find(name), log: null, ...outcome } as FixOutcome),
+    step: (name: string, step: Step, detail = '', round?: number) => options!.onProgress!({ project: find(name), package: null, step, detail, ...(round ? { round } : {}) }),
+    outcome: (name: string, outcome: object) => options!.onOutcome!({ project: find(name), goal: 'safe', package: null, log: null, ...outcome } as FixOutcome),
     finish: () => end.resolve(), abort: (error?: Error) => end.reject(error ?? options!.signal!.reason),
   }
 }
@@ -352,7 +352,7 @@ test('a report that could not be updated says so and is not opened again', async
 test('the note goes to one update only', async () => {
   const t = await startUpdate("'all'\nexcept MUI")
   assert.equal(t.note(), "'all' except MUI")
-  assert.equal(t.app.note, '')
+  assert.equal(t.app.notes.safe, '')
   t.finish()
 })
 
@@ -366,11 +366,11 @@ test('the note can be written only for a ticked update, and is shown, cancelled 
   assert.match(t.screen(), /Note for Claude Code: qn/)
   assert.match(footerOf(t.screen()), /n edit note/)
   t.press('n', 'x', 'escape')
-  assert.equal(t.app.note, 'qn')
+  assert.equal(t.app.notes.safe, 'qn')
   Object.assign(t.size, { columns: 40, rows: 10 })
   assert.match(t.screen(), /Note for Claude Code: qn/)
   t.press('n', 'backspace', 'backspace', 'enter')
-  assert.equal(t.app.note, '')
+  assert.equal(t.app.notes.safe, '')
   assert.doesNotMatch(t.screen(), /Note for/)
   assert.equal(t.calls.quit, 0)
 })
@@ -446,4 +446,65 @@ test('the second Ctrl+C does not wait', async () => {
   assert.equal(t.calls.quit, 1)
   assert.match(t.calls.printed.join(), /may be left/)
   t.abort()
+})
+
+test('each kind of update has its own note, and they run one after the other', async () => {
+  const outdated = { root: '.', name: 'y', current: '1.0.0', compatible: null, latest: '2.0.0', bump: 'major' as const, deprecated: null, dev: false, workspaces: ['.'] }
+  const given: unknown[] = []
+  const saved: string[][] = []
+  const t = await start({
+    updatePage: async (_run, outcomes) => { saved.push([...outcomes.values()].flat().map((o) => `${o.goal} ${o.project.name}`)); return '' },
+    runAudit: async (projects) => ({ date: '', page: '/page.html', projects: projects.map((p) => okRun(p.name, p.name === 'a' ? { vulnerabilities: [vulnerable('1.0.1')], outdated: [outdated] } : p.name === 'b' ? { outdated: [outdated] } : {})) }),
+    fixProjects: async (tasks, options) => {
+      const { goal = 'safe', note, onProgress, onOutcome } = options!
+      given.push([goal, note, tasks.map((t) => t.project.name)])
+      for (const { project: p, package: only } of tasks) {
+        onProgress!({ project: p, package: only, step: 'agent', detail: '' })
+        const upgrade = { upgraded: [{ root: '.', name: 'y', from: '1.0.0', to: '1.9.0', latest: '2.0.0', bump: 'minor' as const, dev: false, workspaces: ['.'] }], behind: [{ root: '.', name: 'y', version: '1.9.0', latest: '2.0.0', why: 'w', explained: true }] }
+        onOutcome!({ project: p, goal, package: only, log: null, leftover: null, status: 'opened', url: url(given.length), draft: false, report: report(goal === 'latest' ? { fixed: [], upgrade } : {}) })
+      }
+      return []
+    },
+  })
+  t.press('a', 'enter', 'space', 'down', 'space', 'n', 'x', 'enter', 'down', 'down', 'down', 'space')
+  assert.match(t.screen(), /Note for Claude Code: x[^]*\[x\] Upgrade dependencies to the latest versions/)
+  t.press('n')
+  assert.match(t.screen(), /Note for the upgrade[^]*only React/)
+  t.press('y', 'enter', 'home', 'n')
+  assert.match(t.screen(), /Each update has its own note/)
+  Object.assign(t.size, { rows: 60 })
+  t.press('enter')
+  await t.until('Finished: 3 pull requests opened, 3 with nothing to update')
+  assert.deepEqual(given, [['safe', 'x', ['a']], ['latest', 'y', ['a', 'b']]])
+  assert.match(t.screen(), /Vulnerable dependencies\n[^]*Updated: x 1\.0\.0 → 1\.0\.1[^]*Latest versions\n[^]*Updated: y 1\.0\.0 → 1\.9\.0\n +Not at the latest version: 1 package/)
+  assert.deepEqual(saved.at(-1), ['safe a', 'latest a', 'latest b'])
+  assert.deepEqual(t.app.notes, { safe: '', latest: '' })
+})
+
+test('settings belong to one kind of update: separate pull requests, and nothing that may break', async () => {
+  const outdated = (name: string, latest: string) => ({ root: '.', name, current: '1.0.0', compatible: null, latest, bump: 'minor' as const, deprecated: null, dev: false, workspaces: ['.'] })
+  let given: unknown[] = []
+  const t = await start({
+    runAudit: async (projects) => ({ date: '', page: null, projects: projects.map((p) => okRun(p.name, { outdated: p.name === 'a' ? [outdated('x', '1.1.0'), outdated('y', '1.2.0'), outdated('z', '2.0.0')] : [outdated('z', '2.0.0')] })) }),
+    fixProjects: async (tasks, options) => {
+      given = [options!.goal, options!.skipBreaking, ...tasks.map((task) => `${task.project.name}/${task.package}`)]
+      const base = { project: tasks[0]!.project, goal: 'latest' as const, log: null, leftover: null }
+      options!.onProgress!({ project: base.project, package: 'x', step: 'agent', detail: '' })
+      options!.onOutcome!({ ...base, package: 'x', status: 'opened', url: url(1), draft: false, report: report() })
+      options!.onOutcome!({ ...base, package: 'y', status: 'included', url: url(1), by: 'x' })
+      return []
+    },
+  })
+  t.press('a', 'enter', 'space')
+  assert.doesNotMatch(t.screen(), /Separate pull request/)
+  t.press('down', 'down', 'space')
+  assert.match(t.screen(), /\[ \] Separate pull request for each package[^]*\[ \] Skip versions that may break/)
+  t.press('down', 'space', 'down', 'space')
+  assert.match(t.screen(), /\[x\] Separate[^]*❯ \[x\] Skip/)
+  assert.deepEqual(t.app.settings.safe, { separate: false, skipBreaking: false })
+  Object.assign(t.size, { rows: 60 })
+  t.press('enter')
+  await t.until('Finished: 1 pull request opened, 1 included in another, 3 not updated')
+  assert.deepEqual(given, ['latest', true, 'a/x', 'a/y'])
+  assert.match(t.screen(), /✓ a › x +pull request opened, 0s[^]*✓ a › y +included in the pull request of x\n[^]*! a +NOT UPDATED: may break\n +Skipped, may break: z\.[^]*! b +NOT UPDATED: may break/)
 })

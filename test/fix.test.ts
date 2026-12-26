@@ -6,7 +6,9 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, mock, test } from 'node:test'
+import type { FixTask } from '../src/fix/fix.ts'
 import type { FixOutcome, FixProgress, FixReport } from '../src/fix/types.ts'
+import type { Project } from '../src/store.ts'
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'upgrader-fix-')))
 process.env.UPGRADER_HOME = join(home, 'data')
@@ -22,9 +24,11 @@ syncBuiltinESMExports()
 
 const { fixProject, fixProjects } = await import('../src/fix/fix.ts')
 const { selectChecks } = await import('../src/fix/checks.ts')
-const { compare } = await import('../src/fix/compare.ts')
-const { parseGitHub } = await import('../src/fix/repo.ts')
+const { breakingSteps, compare, compareUpgrade } = await import('../src/fix/compare.ts')
+const { isSameWork, parseGitHub } = await import('../src/fix/repo.ts')
 const { pullRequestBody } = await import('../src/fix/pull-request.ts')
+const { firstPrompt } = await import('../src/fix/prompt.ts')
+const { isUnfinished, remainingIn, targetNames } = await import('../src/fix/scope.ts')
 const { agentArgs } = await import('../src/fix/agent.ts')
 const { lastFailure, latestReport } = await import('../src/store.ts')
 
@@ -140,6 +144,7 @@ export default [${rounds}]
     },
   }
 }
+const all = (...projects: Project[]): FixTask[] => projects.map((project) => ({ project, package: null }))
 const opened = (outcome: FixOutcome) => {
   assert.equal(outcome.status, 'opened', JSON.stringify(outcome))
   return outcome as FixOutcome & { status: 'opened' }
@@ -257,6 +262,61 @@ describe('fixing a project', { concurrency: 6 }, () => {
     assert.equal(git(origin, 'diff', '--name-only', 'trunk', branches()[0]!).trim(), 'package-lock.json')
   })
 
+  test('an upgrade goes to the latest versions on its own branch, with the note', async () => {
+    const { project, branches, called, read, set, worktrees, assertUntouched } = makeProject({}, '() => { bump(); adapt(); return {} }')
+    // An open security update does not stop it.
+    set('prs', JSON.stringify([{ url: 'https://github.com/acme/shop/pull/3', headRefName: 'upgrader/security-1', isCrossRepository: false }]))
+    const outcome = opened(await fixProject(project, { goal: 'latest', note: 'only lodash' }))
+    assert.equal(outcome.goal, 'latest')
+    assert.deepEqual(outcome.report.upgrade, {
+      upgraded: [{ root: '.', name: 'lodash', from: '4.0.0', to: '4.0.1', latest: '4.0.1', bump: 'patch', dev: false, workspaces: ['.'] }], behind: [],
+    })
+    assert.deepEqual([outcome.report.fixed.length, outcome.report.alsoChanged], [1, []])
+    assert.match(branches()[0]!, /^upgrader\/latest-/)
+    assert.match(read('prompt-1'), /Upgrade the outdated direct[^]*only lodash[^]*"latest": "4\.0\.1"/)
+    const [create] = called('gh', 'pr', 'create')
+    assert.equal(create![create!.indexOf('--title') + 1], 'Upgrade dependencies: lodash')
+    assert.match(read('body'), /Upgrades 1 direct dependency to newer versions \(1 patch\)\.[^]*## Upgraded packages[^]*## Vulnerabilities removed/)
+    assert.deepEqual(worktrees(), [])
+    assertUntouched()
+  })
+
+  test('an upgrade with nothing newer starts no agent; one left behind without a reason is sent back', async () => {
+    const current = makeProject({ 'package-lock.json': lock('4.0.1') })
+    const outcome = await fixProject(current.project, { goal: 'latest' })
+    assert.ok(outcome.status === 'nothing' && outcome.reason === 'up-to-date', JSON.stringify(outcome))
+    assert.equal(current.called('claude', '-p').length, 0)
+
+    const idle = `() => { writeFileSync('code.txt', 'x' + Math.random()); return {} }`
+    const left = makeProject({}, `${idle}, () => { writeFileSync('code.txt', 'y'); return { notDone: [{ package: 'lodash', reason: 'a peer pins it' }] } }`)
+    const second = await fixProject(left.project, { goal: 'latest' })
+    assert.ok(second.status === 'nothing' && /No dependency was upgraded\. lodash: a peer pins it/.test(second.message), JSON.stringify(second))
+    assert.equal(left.called('claude', '-p').length, 2)
+    assert.match(left.read('prompt-2'), /not at the latest version[^]*lodash@4\.0\.0, latest version 4\.0\.1/)
+  })
+
+  test('separate pull requests: checks before the change run once, and a package that came along gets no other one', async () => {
+    const two = (a: string, b: string) => `${JSON.stringify({ lockfileVersion: 3, packages: {
+      '': { dependencies: { lodash: '^4.0.0', left: '^4.0.0', solo: '^4.0.0' } },
+      'node_modules/lodash': { version: a }, 'node_modules/left': { version: a }, 'node_modules/solo': { version: b },
+    } })}\n`
+    const scripts = { test: `echo run >> ${join(home, 'baseline-runs')}` }
+    const { project, branches, called, read } = makeProject({
+      'package.json': `${JSON.stringify({ name: 'shop', scripts, dependencies: { lodash: '^4.0.0', left: '^4.0.0', solo: '^4.0.0' } })}\n`, 'package-lock.json': two('4.0.0', '4.0.0'),
+    }, `() => { writeFileSync('package-lock.json', ${JSON.stringify(two('4.0.1', '4.0.0'))}); return {} }, () => { writeFileSync('package-lock.json', ${JSON.stringify(two('4.0.0', '4.0.1'))}); return {} }`)
+    const [first, second, third] = await fixProjects(['lodash', 'left', 'solo'].map((name) => ({ project, package: name })), { goal: 'latest' })
+    assert.deepEqual(opened(first!).report.upgrade!.upgraded.map((u) => u.name).sort(), ['left', 'lodash'])
+    assert.ok(second!.status === 'included' && second!.by === 'lodash')
+    assert.deepEqual([opened(third!).report.upgrade!.upgraded.map((u) => u.name), third!.package], [['solo'], 'solo'])
+    assert.deepEqual(opened(third!).report.upgrade!.behind, [])
+    assert.deepEqual(branches().map((b) => b.replace(/\d+$/, '')).sort(), ['upgrader/latest-lodash-', 'upgrader/latest-solo-'])
+    assert.equal(called('claude', '-p').length, 2)
+    assert.match(read('prompt-2'), /for the one package listed below/)
+    assert.doesNotMatch(read('prompt-2'), /"package": "lodash"/)
+    // Once before all changes, and once after each.
+    assert.equal(readFileSync(join(home, 'baseline-runs'), 'utf8').trim().split('\n').length, 3)
+  })
+
   test('a failure keeps the worktree only if it holds work, and the next project still runs', async () => {
     const broken = makeProject()
     const good = makeProject({ '.gitignore': 'node_modules' }, `async () => {
@@ -266,7 +326,7 @@ describe('fixing a project', { concurrency: 6 }, () => {
       return { error: 'usage limit reached' }
     }`)
     git(broken.project.path, 'remote', 'set-url', 'origin', 'https://gitlab.com/a/b.git')
-    const outcomes = await fixProjects([broken.project, good.project])
+    const outcomes = await fixProjects(all(broken.project, good.project))
     const [first, second] = outcomes
     assert.ok(first!.status === 'failed' && first!.step === 'preflight' && /not a github.com/.test(first!.error))
     assert.equal(first!.status === 'failed' && first!.worktree, null)
@@ -309,7 +369,7 @@ describe('fixing a project', { concurrency: 6 }, () => {
       // The fake "gh" is called only once the push is over.
       const poll = setInterval(() => made.called('gh', 'pr', 'create').length && abort.abort(), 1)
       const outcomes: FixOutcome[] = []
-      await assert.rejects(fixProjects([made.project, made.project], { signal: abort.signal, onOutcome: (o) => outcomes.push(o) }), { name: 'AbortError' })
+      await assert.rejects(fixProjects(all(made.project, made.project), { signal: abort.signal, onOutcome: (o) => outcomes.push(o) }), { name: 'AbortError' })
       clearInterval(poll)
       assert.equal(outcomes.length, 1)
       return { made, outcome: outcomes[0]! }
@@ -330,7 +390,7 @@ describe('fixing a project', { concurrency: 6 }, () => {
     }`)
     const abort = new AbortController()
     const poll = setInterval(() => started() && abort.abort(), 20)
-    await assert.rejects(fixProjects([project, project], { signal: abort.signal }), { name: 'AbortError' })
+    await assert.rejects(fixProjects(all(project, project), { signal: abort.signal }), { name: 'AbortError' })
     clearInterval(poll)
     assert.throws(() => process.kill(started(), 0), { code: 'ESRCH' })
     assert.deepEqual([branches(), worktrees()], [[], []])
@@ -414,15 +474,42 @@ test('a new version with the same advisory is not a fix, and a lost lockfile is 
   assert.throws(() => compare(snapshot(['1.0.0']), snapshot([], 0), summary), /could not be audited/)
 })
 
+test('an upgrade is judged by the lockfiles, per workspace', () => {
+  const snapshot = (versions: Record<string, string>) => {
+    const byVersion = Map.groupBy(Object.entries(versions), ([, version]) => version)
+    return {
+      audit: {
+        project: { name: 'p', path: '/p' }, date: '', roots: [], vulnerabilities: [], warnings: [],
+        outdated: [...byVersion].filter(([version]) => version !== '3.0.0').map(([current, used]) =>
+          ({ root: 'app', name: 'x', current, compatible: null, latest: '3.0.0', bump: 'major' as const, deprecated: null, dev: false, workspaces: used.map(([w]) => w) })),
+      },
+      installed: { versions: new Map(), direct: new Map(Object.entries(versions).map(([w, version]) => [`app/${w} x`, { workspace: `app/${w}`, name: 'x', version }])) },
+    }
+  }
+  const summary = (name: string) => ({ codeChanges: [], reviewerNotes: [], notDone: [{ package: name, reason: 'why' }] })
+  const scope = { goal: 'latest' as const, package: null, skipBreaking: false }
+  const before = snapshot({ a: '1.0.0', b: '1.0.0', c: '1.0.0', d: '1.0.0' })
+  const after = snapshot({ a: '3.0.0', b: '2.0.0', c: '1.0.0', d: '0.9.0' })
+  const { upgraded, behind } = compareUpgrade(before, after, summary('x'), scope)
+  assert.deepEqual(upgraded.map((u) => [u.to, u.bump, u.workspaces]), [['3.0.0', 'major', ['a']], ['2.0.0', 'major', ['b']]])
+  assert.deepEqual(behind.map((b) => [b.version, b.explained]), [['2.0.0', true], ['1.0.0', true], ['0.9.0', true]])
+  assert.ok(compareUpgrade(before, after, summary(''), { ...scope, skipBreaking: true }).behind.every((b) => b.explained && /may contain breaking/.test(b.why)))
+  assert.deepEqual(breakingSteps(before, after), ['x 1.0.0 → 3.0.0', 'x 1.0.0 → 2.0.0'])
+  // "*" stands for the rest only if the user limited the upgrade.
+  assert.ok(compareUpgrade(before, after, summary('*'), scope).behind.every((b) => !b.explained))
+  assert.ok(compareUpgrade(before, after, summary('*'), scope, 'only y').behind.every((b) => b.explained))
+})
+
 test('the pull request text is escaped, free of local data, and short enough', () => {
   process.env.MY_TOKEN = 'very-secret-value'
   const hostile = 'x | [a](https://evil.test) <img src=x> @team #1 GH-2 `code` /Users/alice/shop very-secret-value\n# title'
   const report = (n: number): FixReport => ({
+    package: null,
     fixed: Array.from({ length: n }, (_, i) => ({
       root: '.', name: `pkg-${i}`, from: '1.0.0', to: ['2.0.0'], severity: 'high', direct: false, dev: true,
       advisories: [{ title: hostile.split(' /Users')[0]!, url: 'javascript:alert(1)', severity: 'high' }, { title: 'ok', url: 'https://github.com/advisories/GHSA-1', severity: 'high' }],
     })),
-    remaining: [], alsoChanged: [], checks: [], draftReasons: [], reviewFirst: [], warnings: [hostile],
+    upgrade: null, remaining: [], alsoChanged: [], checks: [], draftReasons: [], reviewFirst: [], warnings: [hostile],
     summary: { codeChanges: [{ file: hostile, change: hostile, reason: hostile }], reviewerNotes: Array(n).fill(hostile), notDone: [] },
   })
   const body = pullRequestBody(report(1), ['/work/tree'])
@@ -442,4 +529,39 @@ test('the agent cannot skip permissions, push, or load other servers', () => {
   assert.ok(!args.some((a) => /dangerously|bypass/.test(a)))
   for (const rule of ['Bash(git push *)', 'Bash(git commit *)', 'Bash(gh *)', 'mcp__*']) assert.ok(args.indexOf(rule) > args.indexOf('--disallowedTools'))
   assert.ok(args.includes('--strict-mcp-config'))
+})
+
+test('versions that may break are skipped, and said to be', () => {
+  const outdated = (name: string, current: string, latest: string) =>
+    ({ root: '.', name, current, compatible: null, latest, bump: 'patch' as const, deprecated: null, dev: false, workspaces: ['.'] })
+  const vulnerable = (name: string, version: string, fix: string | null) =>
+    ({ root: '.', name, version, severity: 'high' as const, advisories: [], fix, fixIsBreaking: false, usedBy: [] })
+  const audit = {
+    project: { name: 'p', path: '/p' }, date: '', roots: [], warnings: [],
+    outdated: [outdated('major', '1.0.0', '2.0.0'), outdated('zero', '0.1.0', '0.2.0'), outdated('minor', '1.0.0', '1.1.0')],
+    vulnerabilities: [vulnerable('major', '1.0.0', '2.0.0'), vulnerable('patch', '1.0.0', '1.0.1'), vulnerable('none', '1.0.0', null)],
+  }
+  const scope = (goal: 'safe' | 'latest', skipBreaking: boolean, only: string | null = null) => ({ goal, skipBreaking, package: only })
+  assert.deepEqual(targetNames(audit, scope('latest', false)), ['major', 'zero', 'minor'])
+  assert.deepEqual(targetNames(audit, scope('latest', true)), ['minor'])
+  assert.deepEqual(targetNames(audit, scope('safe', false)), ['major', 'patch'])
+  assert.deepEqual(targetNames(audit, scope('safe', true)), ['patch'])
+  assert.deepEqual(targetNames(audit, scope('safe', false, 'major')), ['major'])
+  const prompt = firstPrompt(scope('safe', true), audit, [], new Map())
+  assert.match(prompt, /no step that may break[^]*not part of this task, so leave them:\n<packages-\w+>\nmajor@1\.0\.0\n/)
+  const left = { ...vulnerable('major', '1.0.0', '2.0.0'), why: 'x', introduced: false }
+  assert.equal(isUnfinished(scope('safe', true), left), false)
+  assert.equal(isUnfinished(scope('safe', false), left), true)
+  assert.match(remainingIn(scope('safe', true), [left])[0]!.why, /Skipped on request/)
+  assert.deepEqual(remainingIn(scope('safe', false, 'patch'), [left]), [])
+})
+
+test('an open pull request blocks only the same work', () => {
+  const stamp = '20261226101112345'
+  assert.ok(isSameWork(`upgrader/latest-${stamp}`, 'latest', null))
+  assert.ok(isSameWork(`upgrader/latest-${stamp}`, 'latest', 'foo'))
+  assert.ok(isSameWork(`upgrader/latest-@types+node-${stamp}`, 'latest', '@types/node'))
+  assert.ok(isSameWork(`upgrader/latest-foo-${stamp}`, 'latest', null))
+  assert.ok(!isSameWork(`upgrader/latest-foo-2-${stamp}`, 'latest', 'foo'))
+  assert.ok(!isSameWork(`upgrader/security-${stamp}`, 'latest', 'foo'))
 })

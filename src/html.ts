@@ -1,49 +1,58 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { checkLabel } from './fix/checks.ts'
-import type { FixOutcome } from './fix/types.ts'
+import type { FixOutcome, Goal } from './fix/types.ts'
 import { projectStatus, type Status } from './report.ts'
 import type { ProjectRun } from './run.ts'
 
 /** What an update after the audit did to a project. The default branch stays as it was until the pull request is merged. */
 export interface PageUpdate {
+  goal: Goal
+  /** The package that the pull request is for; null if it is for all. */
+  package: string | null
   state: 'ready' | 'draft' | 'existing' | 'none'
   /** The pull request; null if there is none. */
   url: string | null
   notes: string[]
   /** For each vulnerability of the audit: the versions that replace it in the pull request (none if the package is gone), or null if it is not fixed there. */
   fixed: (string[] | null)[]
+  /** For each outdated dependency of the audit: its versions in the pull request, or null if it is not upgraded everywhere there. */
+  upgraded: (string[] | null)[]
 }
 
 /** What the page script receives. */
 export interface PageData {
   date: string
-  projects: (ProjectRun & { status: Status; update: PageUpdate | null })[]
+  projects: (ProjectRun & { status: Status; updates: PageUpdate[] })[]
 }
 
-/** Outcomes of an update by project name. */
-export type Outcomes = ReadonlyMap<string, FixOutcome>
+/** Outcomes of the updates by project name. */
+export type Outcomes = ReadonlyMap<string, FixOutcome[]>
 
-export function pageUpdate(run: ProjectRun, outcome: FixOutcome | undefined): PageUpdate | null {
-  if (!run.ok || !outcome) return null
-  const { vulnerabilities } = run.result
-  const nothing = vulnerabilities.map(() => null)
+export function pageUpdate(run: ProjectRun, outcome: FixOutcome): PageUpdate | null {
+  // The pull request that includes the package has its own entry.
+  if (!run.ok || outcome.status === 'included') return null
+  const { vulnerabilities, outdated } = run.result
+  const { goal, package: only } = outcome
+  const nothing = { goal, package: only, fixed: vulnerabilities.map(() => null), upgraded: outdated.map(() => null) }
   if (outcome.status === 'existing') {
-    return { state: 'existing', url: outcome.url, notes: ['Not updated in this run: an earlier pull request is still open. This report does not know what it fixes.'], fixed: nothing }
+    return { ...nothing, state: 'existing', url: outcome.url, notes: ['Not updated in this run: an earlier pull request is still open. This report does not know what it changes.'] }
   }
   if (outcome.status !== 'opened') {
-    return { state: 'none', url: null, notes: [outcome.status === 'failed' ? `The update failed: ${outcome.error}` : outcome.message], fixed: nothing }
+    return { ...nothing, state: 'none', url: null, notes: [outcome.status === 'failed' ? `The update failed: ${outcome.error}` : outcome.message] }
   }
-  const { fixed, remaining, draftReasons, checks, warnings } = outcome.report
+  const { fixed, upgrade, remaining, draftReasons, checks, warnings } = outcome.report
   const passed = checks.filter((c) => c.after === 'passed').length
   const failing = checks.filter((c) => c.after !== 'passed').map((c) => `${checkLabel(c)} (${c.after}${c.before === 'passed' ? '' : '; did not pass before either'})`)
   return {
+    goal, package: only,
     state: outcome.draft || draftReasons.length ? 'draft' : 'ready',
     url: outcome.url,
     notes: [
       ...draftReasons.map((reason) => `Not ready: ${reason}`),
       checks.length ? `Checks passed after the update: ${passed} of ${checks.length}.${failing.length ? ` Others: ${failing.join(', ')}.` : ''}`
         : 'The project has no check scripts, so nothing has verified that it still works.',
+      ...(upgrade?.behind.length ? [`Dependencies that are not at the latest version in the pull request: ${upgrade.behind.length}, see its description.`] : []),
       ...(remaining.length ? [`Vulnerable packages that remain in the pull request: ${remaining.length}, see its description.`] : []),
       ...(warnings.length ? ['Not everything could be audited after the update, see the pull request.'] : []),
     ],
@@ -53,6 +62,10 @@ export function pageUpdate(run: ProjectRun, outcome: FixOutcome | undefined): Pa
       const fix = fixed.find((f) => same(f) && f.from === v.version)
       if (!fix || !v.advisories.every((a) => fix.advisories.some((b) => b.url === a.url))) return null
       return remaining.some((r) => same(r) && (r.version === v.version || fix.to.includes(r.version))) ? null : fix.to
+    }),
+    upgraded: outdated.map((o) => {
+      const moved = upgrade?.upgraded.filter((u) => u.root === o.root && u.name === o.name && u.from === o.current) ?? []
+      return moved.length && o.workspaces.every((w) => moved.some((u) => u.workspaces.includes(w))) ? moved.map((u) => u.to) : null
     }),
   }
 }
@@ -66,7 +79,7 @@ const hash = (text: string) => `'sha256-${createHash('sha256').update(text).dige
 /** One self-contained page. The policy allows only our own script and style, and no network. */
 export async function renderPage(date: string, runs: ProjectRun[], outcomes: Outcomes = new Map()): Promise<string> {
   const [script, style] = await Promise.all([asset('client.js'), asset('style.css')])
-  const data: PageData = { date, projects: runs.map((run) => ({ ...run, status: projectStatus(run), update: pageUpdate(run, outcomes.get(run.project.name)) })) }
+  const data: PageData = { date, projects: runs.map((run) => ({ ...run, status: projectStatus(run), updates: (outcomes.get(run.project.name) ?? []).flatMap((o) => pageUpdate(run, o) ?? []) })) }
   return `<!doctype html>
 <html lang="en">
 <head>

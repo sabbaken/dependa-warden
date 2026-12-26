@@ -3,11 +3,24 @@ import { mkdir, readFile, realpath, rm, statfs } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { HOME, type Project } from '../store.ts'
 import { cleanEnv, MINUTE, must, run, type Log } from './process.ts'
+import type { Scope } from './scope.ts'
+import type { Goal } from './types.ts'
 
 /** A copy of a project with its packages and build results can take more than 1 GB, and a full disk harms every program. */
 const MIN_FREE = 2e9
 
-export const BRANCH_PREFIX = 'upgrader/security-'
+/** An open pull request stops only updates with the same goal. */
+export const BRANCH_PREFIX: Record<Goal, string> = { safe: 'upgrader/security-', latest: 'upgrader/latest-' }
+/** The part of the branch name for one package, such as "@types+node-"; "" for all. The name is untrusted. */
+const branchPart = (name: string | null) => (name ? `${name.replaceAll('/', '+').replace(/[^\w@+.-]|\.(?=\.)/g, '_')}-` : '')
+
+/** Whether an open pull request already does this work: the common one stops everything, one for a package stops that package and the common one. */
+export function isSameWork(branch: string, goal: Goal, name: string | null): boolean {
+  if (!branch.startsWith(BRANCH_PREFIX[goal])) return false
+  const rest = branch.slice(BRANCH_PREFIX[goal].length)
+  return !name || /^\d+$/.test(rest) || (rest.startsWith(branchPart(name)) && /^\d+$/.test(rest.slice(branchPart(name).length)))
+}
+
 /** Files whose change is the point of an update, never a by-product of a build. */
 const DEPENDENCY_FILE = /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock)$/
 
@@ -47,7 +60,7 @@ export async function gitEnv(cwd: string, log: Log, signal?: AbortSignal): Promi
 type GitOptions = { cwd?: string; hooks?: boolean; timeout?: number; signal?: AbortSignal | undefined; input?: string }
 
 /** Git and GitHub work for one project. All changes happen in a new worktree on a new branch. */
-export async function openRepo(project: Project, log: Log, signal?: AbortSignal) {
+export async function openRepo(project: Project, { goal, package: only }: Scope, log: Log, signal?: AbortSignal) {
   const env = await gitEnv(project.path, log, signal)
   const git = (args: string[], { cwd = project.path, hooks = false, timeout = 5 * MINUTE, ...rest }: GitOptions = {}) =>
     must('git', [...(hooks ? [] : NO_HOOKS), ...args], { cwd, env, timeout, log, signal, ...rest })
@@ -56,8 +69,8 @@ export async function openRepo(project: Project, log: Log, signal?: AbortSignal)
   const config = async (key: string) =>
     (await run('git', ['config', '--get', key], { cwd: project.path, env, timeout: MINUTE, log, signal })).stdout.trim()
 
-  const name = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
-  const branch = BRANCH_PREFIX + name
+  const name = new Date().toISOString().replace(/\D/g, '').slice(0, 17)
+  const branch = BRANCH_PREFIX[goal] + branchPart(only) + name
   let worktree = ''
   let base = ''
   let link = ''
@@ -96,7 +109,7 @@ export async function openRepo(project: Project, log: Log, signal?: AbortSignal)
       const open = JSON.parse(await gh([
         'pr', 'list', '-R', `github.com/${slug}`, '--state', 'open', '--limit', '1000', '--json', 'url,headRefName,isCrossRepository',
       ])) as { url: string; headRefName: string; isCrossRepository: boolean }[]
-      const existing = open.find((pr) => pr.headRefName.startsWith(BRANCH_PREFIX) && !pr.isCrossRepository)?.url ?? null
+      const existing = open.find((pr) => isSameWork(pr.headRefName, goal, only) && !pr.isCrossRepository)?.url ?? null
       const defaultBranch = parseHead(await git(['ls-remote', '--symref', 'origin', 'HEAD']))?.branch
       if (!defaultBranch) throw new Error('cannot read the default branch of "origin"')
       return { slug, defaultBranch, prefix: (await git(['rev-parse', '--show-prefix'])).trim(), existing }

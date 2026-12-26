@@ -1,5 +1,5 @@
 import { posix } from 'node:path'
-import { SEVERITIES, type AuditResult, type Bump, type Outdated } from './audit.ts'
+import { BUMPS, SEVERITIES, type AuditResult, type Outdated } from './audit.ts'
 import type { ProjectRun } from './run.ts'
 
 const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ')
@@ -9,8 +9,6 @@ const table = (head: string[], rows: string[][]) =>
 export function countBy<T extends string>(items: T[], order: readonly T[]) {
   return order.map((key) => [key, items.filter((i) => i === key).length] as const).filter(([, n]) => n > 0)
 }
-
-const BUMPS: readonly Bump[] = ['major', 'minor', 'patch']
 
 export function summarize(result: AuditResult) {
   const list = (counts: (readonly [string, number])[]) => counts.map(([k, n]) => `${n} ${k}`).join(', ') || 'none'
@@ -57,7 +55,7 @@ export function renderReport(result: AuditResult): string {
   out.push('## Outdated direct dependencies', '')
   if (!result.outdated.length) out.push('Everything is up to date.', '')
   const row = (o: Outdated) => [
-    o.name, o.current, o.compatible ?? '-', o.latest, o.dev ? 'dev' : 'production',
+    o.name, o.current, o.compatible ?? '-', `${o.latest}${o.bump === 'major' ? ' (may break)' : ''}`, o.dev ? 'dev' : 'production',
     o.workspaces.map((w) => posix.join(o.root, w)).join(', '),
   ]
   for (const bump of BUMPS) {

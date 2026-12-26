@@ -1,8 +1,9 @@
 import { posix } from 'node:path'
 import semver from 'semver'
-import type { AuditResult, Vulnerability } from '../audit.ts'
+import { bumpOf, isUpgradable, type AuditResult, type Vulnerability } from '../audit.ts'
 import { detect, readGraph } from '../detect.ts'
-import type { AgentSummary, FixedPackage, FixReport, RemainingPackage } from './types.ts'
+import { mayBreak, SKIPPED, type Scope } from './scope.ts'
+import type { AgentSummary, BehindPackage, FixedPackage, FixReport, RemainingPackage, UpgradedPackage } from './types.ts'
 
 /** What the lockfiles install. */
 export interface Installed {
@@ -94,6 +95,35 @@ export function remainingOf(audit: AuditResult, summary?: AgentSummary, before: 
     }
   })
 }
+
+/** What the upgrade did to the outdated direct dependencies, by what the lockfiles say. With a note, the agent may explain
+ *  all packages it does not name with one "*" entry. */
+export function compareUpgrade(before: Snapshot, after: Snapshot, summary: AgentSummary, scope: Scope, note = ''): NonNullable<FixReport['upgrade']> {
+  const upgraded = before.audit.outdated.filter(isUpgradable).flatMap((o): UpgradedPackage[] => {
+    const moved = new Map<string, string[]>()
+    for (const workspace of o.workspaces) {
+      // An alias can install a second version of the same package, so the old one must be gone too.
+      if (after.audit.outdated.some((a) => a.root === o.root && a.name === o.name && a.current === o.current && a.workspaces.includes(workspace))) continue
+      const to = after.installed.direct.get(`${posix.join(o.root, workspace)} ${o.name}`)?.version
+      if (to && semver.valid(to) && semver.gt(to, o.current)) moved.set(to, [...(moved.get(to) ?? []), workspace])
+    }
+    return [...moved].map(([to, workspaces]) =>
+      ({ root: o.root, name: o.name, from: o.current, to, latest: o.latest, bump: bumpOf(o.current, to)!, dev: o.dev, workspaces }))
+  })
+  const about = (name: string) => !scope.package || name === scope.package || upgraded.some((u) => u.name === name)
+  const behind = after.audit.outdated.filter((o) => isUpgradable(o) && about(o.name)).map(({ root, name, current, latest }): BehindPackage => {
+    if (scope.skipBreaking && mayBreak(current, latest)) return { root, name, version: current, latest, why: SKIPPED, explained: true }
+    const reason = (explained(summary, name) ?? (note ? summary.notDone.find((n) => n.package === '*') : undefined))?.reason.trim()
+    return { root, name, version: current, latest, why: reason || 'The update did not reach the latest version and gave no reason.', explained: Boolean(reason) }
+  })
+  return { upgraded, behind }
+}
+
+/** Direct dependencies that made a step that may break. */
+export const breakingSteps = (before: Snapshot, after: Snapshot): string[] => [...before.installed.direct].flatMap(([key, { name, version }]) => {
+  const now = after.installed.direct.get(key)?.version
+  return now && semver.valid(version) && semver.valid(now) && mayBreak(version, now) ? [`${name} ${version} → ${now}`] : []
+})
 
 const TEST_FILE = /(^|\/)(tests?|__tests__|__snapshots__|e2e|specs?|checks|cypress|playwright)\/|\.(test|spec|e2e|cy)\.\w+$/i
 const CHECK_CONFIG = /(^|\/)(\.?(eslint|prettier|biome|oxlint|stylelint|vitest|jest|playwright|cypress|lintstagedrc|lint-staged)[^/]*|tsconfig[^/]*\.json)$/i

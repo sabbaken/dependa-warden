@@ -1,11 +1,16 @@
-import type { Severity, Vulnerability } from '../audit.ts'
+import type { Bump, Severity, Vulnerability } from '../audit.ts'
 import type { Project } from '../store.ts'
+
+/** What an update is for: "safe" removes vulnerabilities with the smallest change, "latest" moves direct dependencies to their newest versions. */
+export type Goal = 'safe' | 'latest'
 
 /** In the order they happen; "agent" and "verify" can repeat. */
 export type Step = 'preflight' | 'worktree' | 'audit' | 'install' | 'baseline' | 'agent' | 'verify' | 'publish' | 'cleanup'
 
 export interface FixProgress {
   project: Project
+  /** The only package of this pull request; null for all. */
+  package: string | null
   step: Step
   /** 1 to MAX_ROUNDS during "agent" and "verify". */
   round?: number
@@ -47,6 +52,30 @@ export interface RemainingPackage {
   introduced: boolean
 }
 
+/** A direct dependency that is newer after the update. */
+export interface UpgradedPackage {
+  root: string
+  name: string
+  from: string
+  to: string
+  latest: string
+  bump: Bump
+  dev: boolean
+  /** Inside `root`. */
+  workspaces: string[]
+}
+
+/** A direct dependency that is still older than the latest version. */
+export interface BehindPackage {
+  root: string
+  name: string
+  version: string
+  latest: string
+  why: string
+  /** True if the agent gave a reason. */
+  explained: boolean
+}
+
 export interface AgentSummary {
   codeChanges: { file: string; change: string; reason: string }[]
   reviewerNotes: string[]
@@ -55,6 +84,10 @@ export interface AgentSummary {
 
 /** Everything the pull request says. Texts in it are untrusted. */
 export interface FixReport {
+  /** The package that the pull request is for; null if it is for all. */
+  package: string | null
+  /** Only for the goal "latest"; null for "safe". */
+  upgrade: { upgraded: UpgradedPackage[]; behind: BehindPackage[] } | null
   fixed: FixedPackage[]
   remaining: RemainingPackage[]
   /** Other direct dependencies whose version changed on the way. */
@@ -69,13 +102,15 @@ export interface FixReport {
   warnings: string[]
 }
 
-export type FixOutcome = { project: Project; /** Path of the full log; null if it could not be created. */ log: string | null; /** The worktree, if it had to be removed but could not be. */ leftover: string | null } & (
+export type FixOutcome = { project: Project; goal: Goal; /** The only package of this pull request; null for all. */ package: string | null; /** Path of the full log; null if it could not be created. */ log: string | null; /** The worktree, if it had to be removed but could not be. */ leftover: string | null } & (
   | { status: 'opened'; url: string; draft: boolean; report: FixReport }
   | { status: 'existing'; url: string }
+  /** Not run: the pull request of the package `by` updates this one too. */
+  | { status: 'included'; url: string; by: string }
   | {
       status: 'nothing'
-      /** "no-improvement": the agent ran, but no vulnerability went away. */
-      reason: 'no-vulnerabilities' | 'no-safe-versions' | 'no-improvement'
+      /** "no-improvement": the agent ran, but no vulnerability went away, or nothing was upgraded. "skipped": all of it may break, and the user skips that. */
+      reason: 'no-vulnerabilities' | 'no-safe-versions' | 'up-to-date' | 'skipped' | 'no-improvement'
       message: string
       remaining: RemainingPackage[]
       warnings: string[]

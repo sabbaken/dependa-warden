@@ -1,6 +1,7 @@
 import { projectStatus, type Status } from '../report.ts'
 import type { AuditRun, ProjectRun } from '../run.ts'
 import { short } from '../store.ts'
+import { goalsOf } from './actions.ts'
 import type { App, Screen } from './app.ts'
 import { shortcut } from './keys.ts'
 import { move, scrolled, scrollTo } from './list.ts'
@@ -17,7 +18,8 @@ const ORDER: Status[] = ['failed', 'incomplete', 'vulnerable', 'outdated', 'clea
 export function runScreen(app: App): Screen {
   const projects = app.chosen()
   const finished = new Map<string, ProjectRun>()
-  const updating = app.ticked.has('update')
+  const goals = goalsOf(app.ticked)
+  const updating = goals.length > 0
   const abort = new AbortController()
   const started = Date.now()
   let result: AuditRun | null = null
@@ -57,10 +59,10 @@ export function runScreen(app: App): Screen {
     if (result && updating) {
       const audit = result
       // After each project, so that the report is right even if the rest is stopped. One write at a time.
-      updates = startUpdates(app, audit.projects, abort.signal, app.note, (outcomes) => {
+      updates = startUpdates(app, audit.projects, goals, abort.signal, app.notes, app.settings, (outcomes) => {
         if (audit.page) saving = saving.then(() => app.host.updatePage(audit, outcomes)).then(() => { stale = '' }, (error: Error) => { stale = error.message })
       })
-      app.note = ''
+      app.notes = { safe: '', latest: '' }
       app.changed()
       await updates.done
       await saving

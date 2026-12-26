@@ -123,8 +123,8 @@ const advisory = (id: string) => ({ title: id, url: `https://github.com/advisori
 const vulnerable = (name: string, version: string, ...ids: string[]): Vulnerability =>
   ({ root: '.', name, version, severity: 'high', advisories: ids.map(advisory), fix: '9.0.0', fixIsBreaking: false, usedBy: [] })
 const opened = (extra: Partial<FixReport>, draft = false): FixOutcome => ({
-  project: project('a'), log: null, leftover: null, status: 'opened', url: 'https://github.com/acme/a/pull/1', draft,
-  report: { fixed: [], remaining: [], alsoChanged: [], checks: [], summary: { codeChanges: [], reviewerNotes: [], notDone: [] }, draftReasons: [], reviewFirst: [], warnings: [], ...extra },
+  project: project('a'), goal: 'safe', package: null, log: null, leftover: null, status: 'opened', url: 'https://github.com/acme/a/pull/1', draft,
+  report: { package: null, upgrade: null, fixed: [], remaining: [], alsoChanged: [], checks: [], summary: { codeChanges: [], reviewerNotes: [], notDone: [] }, draftReasons: [], reviewFirst: [], warnings: [], ...extra },
 })
 const fixed = (name: string, from: string, to: string[], ...ids: string[]) =>
   ({ root: '.', name, from, to, severity: 'high' as const, advisories: ids.map(advisory), direct: true, dev: false })
@@ -144,17 +144,28 @@ test('only what the pull request fully fixes is marked as fixed', () => {
   assert.equal(update.state, 'ready')
   assert.equal(pageUpdate(run, opened({ draftReasons: ['tests fail'] }))!.state, 'draft')
   assert.equal(pageUpdate(run, opened({}, true))!.state, 'draft')
-  const base = { project: project('a'), log: null, leftover: null }
+  const base = { project: project('a'), goal: 'safe' as const, package: null, log: null, leftover: null }
   const existing = pageUpdate(run, { ...base, status: 'existing', url: 'https://github.com/acme/a/pull/2' })!
   assert.ok(existing.url && existing.fixed.every((f) => f === null))
   assert.match(pageUpdate(run, { ...base, status: 'failed', step: 'agent', error: 'boom', worktree: null, branch: null })!.notes[0]!, /boom/)
-  assert.equal(pageUpdate(run, undefined), null)
+  assert.equal(pageUpdate(run, { ...base, status: 'included', url: 'u', by: 'x' }), null)
+  assert.equal(pageUpdate({ project: project('a'), ok: false, error: 'x' }, outcome), null)
 })
 
 test('an update is written into the page of its audit, and the project stays vulnerable until the merge', async () => {
   const run = await runAudit([project('a')], undefined, async () => result('a', { vulnerabilities: [vulnerable('x', '1.0.0', 'x')] }))
-  assert.equal(await updatePage(run, new Map([['a', opened({ fixed: [fixed('x', '1.0.0', ['1.0.1'], 'x')] })]])), run.page)
+  assert.equal(await updatePage(run, new Map([['a', [opened({ fixed: [fixed('x', '1.0.0', ['1.0.1'], 'x')] })]]])), run.page)
   const [a] = readData(await readFile(run.page!, 'utf8')).projects
   assert.equal(a!.status, 'vulnerable')
-  assert.deepEqual(a!.update?.fixed, [['1.0.1']])
+  assert.deepEqual(a!.updates[0]?.fixed, [['1.0.1']])
+})
+
+test('a dependency counts as upgraded only if every workspace moved', () => {
+  const outdated = (name: string, workspaces: string[]) =>
+    ({ root: '.', name, current: '1.0.0', compatible: null, latest: '2.0.0', bump: 'major' as const, deprecated: null, dev: false, workspaces })
+  const run = { project: project('a'), ok: true as const, report: '', result: result('a', { outdated: [outdated('all', ['.', 'web']), outdated('half', ['.', 'web']), outdated('none', ['.'])] }) }
+  const moved = (name: string, to: string, workspaces: string[]) =>
+    ({ root: '.', name, from: '1.0.0', to, latest: '2.0.0', bump: 'major' as const, dev: false, workspaces })
+  const outcome = opened({ upgrade: { upgraded: [moved('all', '2.0.0', ['.']), moved('all', '1.5.0', ['web']), moved('half', '2.0.0', ['.'])], behind: [] } })
+  assert.deepEqual(pageUpdate(run, { ...outcome, goal: 'latest' })!.upgraded, [['2.0.0', '1.5.0'], null, null])
 })

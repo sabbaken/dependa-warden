@@ -1,5 +1,6 @@
 import type { fixProjects } from '../fix/fix.ts'
-import type { FixOutcome } from '../fix/types.ts'
+import type { Settings } from '../fix/scope.ts'
+import type { FixOutcome, Goal } from '../fix/types.ts'
 import type { openFile } from '../open.ts'
 import type { runAudit, updatePage } from '../run.ts'
 import { HOME, short, type Project } from '../store.ts'
@@ -41,8 +42,10 @@ export class App {
   readonly failed = new Set<string>()
   /** What to do with the selected projects. */
   ticked: ReadonlySet<ActionId> = new Set()
-  /** What the user tells Claude Code for the next update; empty if nothing. Used once. */
-  note = ''
+  /** What the user tells Claude Code for the next update of each kind; empty if nothing. Used once. */
+  notes: Record<Goal, string> = { safe: '', latest: '' }
+  /** How to do the updates of each kind; kept until the program ends. */
+  settings: Record<Goal, Settings> = { safe: { separate: false, skipBreaking: false }, latest: { separate: false, skipBreaking: false } }
   /** True once the program only waits for a cleanup before it ends. */
   leaving = false
   /** What the user must still find after the interface is gone. */
@@ -109,10 +112,10 @@ export class App {
   }
 
   remember(outcome: FixOutcome) {
-    const name = outcome.project.name
-    if (outcome.status === 'opened') this.keep(`Pull request for ${name}: ${outcome.url}`)
+    const name = outcome.project.name + (outcome.package ? ` (${outcome.package})` : '')
+    if (outcome.status === 'opened') this.keep(`${outcome.goal === 'safe' ? 'Pull request' : 'Upgrade pull request'} for ${name}: ${outcome.url}`)
     else if (outcome.status === 'failed' && outcome.worktree) {
-      this.keep(`The update of ${name} failed (${cut(outcome.error, 200)}). Unfinished work is kept in ${short(outcome.worktree)}`)
+      this.keep(`The ${outcome.goal === 'safe' ? 'update' : 'upgrade'} of ${name} failed (${cut(outcome.error, 200)}). Unfinished work is kept in ${short(outcome.worktree)}`)
     }
     if (outcome.leftover) this.keep(`Could not remove the copy of ${name} in ${short(outcome.leftover)}`)
   }

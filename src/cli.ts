@@ -18,9 +18,11 @@ const HELP = `upgrader: audit dependencies across your Node.js projects
   upgrader report               open the latest HTML report in the browser
   upgrader report <name>        print a project's latest Markdown report
 
-In the interface you can also update vulnerable dependencies to safe versions:
-Claude Code does it in a separate copy, and you get a pull request per project.
-It is never merged for you.
+In the interface you can also update vulnerable dependencies to safe versions,
+and upgrade outdated direct dependencies to the latest ones, with a note for the
+agent if you like. Claude Code does it in a separate copy, and you get one pull
+request per project and kind of update, or one per package. You can skip versions
+that may break. It is never merged for you.
 
 An audit gets the latest default branch from the remote "origin" and checks that,
 not the files in your folder. Your folder and branches are not changed.

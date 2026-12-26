@@ -21,7 +21,8 @@ export interface Vulnerability {
   usedBy: { workspace: string; dev: boolean; path: string[] }[]
 }
 
-export type Bump = 'patch' | 'minor' | 'major'
+export const BUMPS = ['major', 'minor', 'patch'] as const
+export type Bump = (typeof BUMPS)[number]
 export interface Outdated {
   root: string
   name: string
@@ -125,6 +126,12 @@ export function traceUsage(graph: LockGraph) {
 }
 
 const isBreaking = (from: string, to: string) => !semver.satisfies(to, `^${from}`)
+/** The size of the step to a newer version; null if it is not newer. A 0.x minor release may break, so it counts as major. */
+export const bumpOf = (from: string, to: string): Bump | null => (!semver.gt(to, from) ? null
+  : isBreaking(from, to) ? 'major'
+  : semver.diff(from, to) === 'patch' ? 'patch' : 'minor')
+/** False for an entry that is only deprecated: there is nothing newer to move to. */
+export const isUpgradable = ({ current, latest }: Outdated) => semver.gt(latest, current)
 const isVulnerable = (version: string, advisories: Advisory[]) =>
   advisories.some((a) => semver.satisfies(version, a.vulnerable_versions, { includePrerelease: true }))
 const stableVersions = (packument: Packument) =>
@@ -175,10 +182,7 @@ export function compareVersions(current: string, packument: Packument) {
   const compatible = stableVersions(packument)
     .filter((v) => !packument.versions[v]!.deprecated && semver.gt(v, current) && semver.lte(v, latest) && !isBreaking(current, v))
     .at(-1) ?? null
-  // A 0.x minor release may break, so it counts as major.
-  const bump: Bump | null = !semver.gt(latest, current) ? null
-    : isBreaking(current, latest) ? 'major'
-    : semver.diff(current, latest) === 'patch' ? 'patch' : 'minor'
+  const bump = bumpOf(current, latest)
   const flag = packument.versions[current]?.deprecated
   return { latest, compatible, bump, deprecated: flag ? String(flag) : null }
 }

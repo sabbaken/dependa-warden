@@ -1,33 +1,47 @@
 import { existsSync } from 'node:fs'
+import { posix } from 'node:path'
 import { audit as auditProject } from '../audit.ts'
 import { detect } from '../detect.ts'
 import { HOME, type Project } from '../store.ts'
 import { openAgent } from './agent.ts'
 import { checkLabel, openPackages, selectChecks, type CheckRun } from './checks.ts'
-import { compare, findReviewFirst, isSkipped, readInstalled, remainingOf, type Snapshot } from './compare.ts'
+import { breakingSteps, compare, compareUpgrade, findReviewFirst, isSkipped, readInstalled, remainingOf, type Snapshot } from './compare.ts'
 import { cleanEnv, MINUTE, openLog, run, type Log } from './process.ts'
 import { firstPrompt, nextPrompt } from './prompt.ts'
 import { commitMessage, pullRequestBody, pullRequestTitle } from './pull-request.ts'
 import { openRepo, type Repo } from './repo.ts'
-import type { AgentSummary, FixOutcome, FixProgress, FixReport, Step } from './types.ts'
+import { isUnfinished, remainingIn, SKIPPED, targetNames, type Scope } from './scope.ts'
+import type { AgentSummary, FixOutcome, FixProgress, FixReport, Goal, Step } from './types.ts'
 
 export const MAX_ROUNDS = 3
 
 export interface FixOptions {
+  /** "safe" if not given. */
+  goal?: Goal
+  /** Update only this package, in its own pull request. */
+  package?: string | null
+  /** Leave packages whose new version may contain breaking changes. */
+  skipBreaking?: boolean
   onProgress?: (progress: FixProgress) => void
   /** Stops all programs and removes the worktree; the promise then rejects. Has no effect once the branch is being pushed. */
   signal?: AbortSignal
   /** What the user tells the agent for this run, such as packages to leave alone. */
   note?: string
+  /** Results of the checks before the change, by project and commit, so that several pull requests of a project need them only once. */
+  baselines?: Map<string, Baseline>
 }
+interface Baseline { runs: CheckRun[]; /** Files that the checks changed. */ generated: string[] }
 
-type Ending = FixOutcome extends infer O ? (O extends FixOutcome ? Omit<O, 'project' | 'log' | 'leftover'> : never) : never
+type Ending = FixOutcome extends infer O ? (O extends FixOutcome ? Omit<O, 'project' | 'goal' | 'package' | 'log' | 'leftover'> : never) : never
 type Report = (step: Step, detail: string, round?: number) => void
 
-/** Updates the project's vulnerable dependencies in a separate worktree and opens a pull request. Prints nothing.
+/** Updates the project's vulnerable dependencies, or upgrades its outdated ones, in a separate worktree and opens a pull request. Prints nothing.
  *  Rejects only when aborted, with the reason of the signal or with an error if the worktree could not be removed.
  *  Wait for that before leaving the program, or the worktree stays behind. */
-export async function fixProject(project: Project, { onProgress = () => {}, signal, note = '' }: FixOptions = {}): Promise<FixOutcome> {
+export async function fixProject(project: Project, {
+  goal = 'safe', package: only = null, skipBreaking = false, onProgress = () => {}, signal, note = '', baselines = new Map(),
+}: FixOptions = {}): Promise<FixOutcome> {
+  const scope: Scope = { goal, package: only, skipBreaking }
   signal?.throwIfAborted()
   let step = 'preflight' as Step
   let log: Log | null = null
@@ -36,7 +50,7 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
   const report: Report = (now, detail, round) => {
     step = now
     log?.write(`\n== ${now}${round ? ` ${round}` : ''}: ${detail}\n`)
-    onProgress({ project, step: now, ...(round ? { round } : {}), detail })
+    onProgress({ project, package: only, step: now, ...(round ? { round } : {}), detail })
   }
   const cleanup = async () => {
     report('cleanup', 'Removing the worktree')
@@ -49,8 +63,8 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
   try {
     report('preflight', 'Checking git, GitHub and Claude')
     log = await openLog(project.name)
-    repo = await openRepo(project, log, signal)
-    ending = await work(project, repo, log, report, note.trim(), signal)
+    repo = await openRepo(project, scope, log, signal)
+    ending = await work(project, scope, repo, log, report, note.trim(), baselines, signal)
     await cleanup()
   } catch (error) {
     // A push that began before the stop may have left a branch on GitHub, so its failure is an outcome to report.
@@ -71,10 +85,13 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
   }
   log?.write(`\n== ${ending.status}\n`)
   await log?.close()
-  return { project, log: log?.path ?? null, leftover, ...ending }
+  return { project, goal, package: only, log: log?.path ?? null, leftover, ...ending }
 }
 
-async function work(project: Project, repo: Repo, log: Log, report: Report, note: string, signal?: AbortSignal): Promise<Ending> {
+async function work(
+  project: Project, scope: Scope, repo: Repo, log: Log, report: Report, note: string, baselines: Map<string, Baseline>, signal?: AbortSignal,
+): Promise<Ending> {
+  const { goal, package: only, skipBreaking } = scope
   const target = await repo.preflight()
   if (target.existing) return { status: 'existing', url: target.existing }
   await checkClaude(project, log, signal)
@@ -87,14 +104,19 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, note
     signal?.throwIfAborted()
     return { audit: { ...audit, warnings: [...new Set(audit.warnings)] }, installed }
   }
-  report('audit', 'Looking for vulnerable dependencies')
+  report('audit', `Looking for ${goal === 'safe' ? 'vulnerable' : 'outdated'} dependencies`)
   const before = await look()
   const { vulnerabilities, warnings } = before.audit
-  if (!vulnerabilities.some((v) => v.fix)) {
+  if (!targetNames(before.audit, scope).length) {
+    const remaining = remainingIn(scope, remainingOf(before.audit))
+    const skipped = skipBreaking && targetNames(before.audit, { ...scope, skipBreaking: false }).length > 0
+    if (goal === 'latest') {
+      return { status: 'nothing', reason: skipped ? 'skipped' : 'up-to-date', message: skipped ? SKIPPED : only ? `No newer version of ${only}.` : 'No newer versions of the direct dependencies.', remaining, warnings }
+    }
     return {
-      status: 'nothing', reason: vulnerabilities.length ? 'no-safe-versions' : 'no-vulnerabilities',
-      message: vulnerabilities.length ? 'No safe versions exist yet for the vulnerable dependencies.' : 'No known vulnerabilities.',
-      remaining: remainingOf(before.audit), warnings,
+      status: 'nothing', reason: skipped ? 'skipped' : remaining.length ? 'no-safe-versions' : 'no-vulnerabilities',
+      message: skipped ? SKIPPED : remaining.length ? 'No safe versions exist yet for the vulnerable dependencies.' : `No known vulnerabilities${only ? ` in ${only}` : ''}.`,
+      remaining, warnings,
     }
   }
 
@@ -107,21 +129,36 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, note
   if (broken) throw new Error(broken)
 
   const checks = roots.flatMap((r) => selectChecks(r.path, r.manifest))
-  const baseline: CheckRun[] = []
-  for (const [i, check] of checks.entries()) {
-    report('baseline', `${checkLabel(check)} (${i + 1} of ${checks.length})`)
-    baseline.push(await packages.check(check))
+  const key = `${project.path} ${repo.base}`
+  if (!baselines.has(key)) {
+    const runs: CheckRun[] = []
+    for (const [i, check] of checks.entries()) {
+      report('baseline', `${checkLabel(check)} (${i + 1} of ${checks.length})`)
+      runs.push(await packages.check(check))
+    }
+    baselines.set(key, { runs, generated: await repo.undoGenerated() })
   }
-  const generated = await repo.undoGenerated()
+  const { runs: baseline, generated } = baselines.get(key)!
+  await repo.undoGenerated() // the install alone can change files too
 
   const agent = openAgent({
     dir, commonDir: await repo.commonDir(), caches: await packages.caches(), log, signal,
     commands: [...packages.commands.values()].map((c) => c.join(' ')),
   })
-  let prompt = firstPrompt(vulnerabilities, baseline, packages.commands, note)
+  let prompt = firstPrompt(scope, before.audit, baseline, packages.commands, note)
   let tree = (await repo.git(['rev-parse', 'HEAD^{tree}'])).trim()
   let summary: AgentSummary = { codeChanges: [], reviewerNotes: [], notDone: [] }
   let stopped = ''
+  /** What the lockfiles say about the work so far. */
+  const measure = (after: Snapshot): Pick<FixReport, 'fixed' | 'remaining' | 'alsoChanged' | 'upgrade'> & { improved: boolean } => {
+    const all = compare(before, after, summary)
+    const result = { ...all, remaining: remainingIn(scope, all.remaining, all.fixed.map((f) => f.name)) }
+    const done = (list: { name: string }[]) => (only ? list.some((p) => p.name === only) : list.length > 0)
+    if (goal === 'safe') return { ...result, upgrade: null, improved: done(result.fixed) }
+    const upgrade = compareUpgrade(before, after, summary, scope, note)
+    const listed = new Set(upgrade.upgraded.flatMap((u) => u.workspaces.map((w) => `${posix.join(u.root, w)} ${u.name}`)))
+    return { ...result, alsoChanged: result.alsoChanged.filter((c) => !listed.has(`${c.workspace} ${c.name}`)), upgrade, improved: done(upgrade.upgraded) }
+  }
   let verified: { after: Snapshot; install: string | null; runs: CheckRun[] } | null = null
 
   for (let round = 1; round <= MAX_ROUNDS; round++) {
@@ -130,7 +167,7 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, note
       summary = await agent.work(prompt, (detail) => report('agent', detail, round))
     } catch (error) {
       // An earlier round may have been verified, and its work is still staged.
-      if (signal?.aborted || !verified || verified.install || !compare(before, verified.after, summary).fixed.length) throw error
+      if (signal?.aborted || !verified || verified.install || !measure(verified.after).improved) throw error
       log.write(`\nround ${round} failed, using the round before: ${(error as Error).message}\n`)
       stopped = 'Claude Code stopped before it had repaired everything.'
       await repo.undoUnstaged()
@@ -153,25 +190,29 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, note
     verified = { after, install, runs }
 
     const regressions = install ? [] : runs.filter((c, i) => baseline[i]!.state === 'passed' && c.state !== 'passed')
-    const remaining = compare(before, after, summary).remaining.filter((r) => r.fix && !isSkipped(summary, r))
-    if (!install && !regressions.length && !remaining.length) break
-    prompt = nextPrompt({ install, regressions, remaining }, note)
+    const now = measure(after)
+    const remaining = now.remaining.filter((r) => isUnfinished(scope, r) && !isSkipped(summary, r))
+    const behind = now.upgrade?.behind.filter((b) => !b.explained) ?? []
+    if (!install && !regressions.length && !remaining.length && !behind.length) break
+    prompt = nextPrompt(goal, { install, regressions, remaining, behind }, note)
   }
 
-  const result = verified && compare(before, verified.after, summary)
-  if (!verified || !result?.fixed.length) {
+  const result = verified && measure(verified.after)
+  if (!verified || !result?.improved) {
     const reasons = summary.notDone.map((n) => `${n.package}: ${n.reason}`).join('; ')
     return {
       status: 'nothing', reason: 'no-improvement', warnings: verified?.after.audit.warnings ?? warnings,
-      message: `No vulnerability was removed. ${reasons || 'The agent gave no reason, see the log.'}`,
+      message: `${goal === 'safe' ? 'No vulnerability was removed' : 'No dependency was upgraded'}. ${reasons || 'The agent gave no reason, see the log.'}`,
       remaining: result?.remaining ?? remainingOf(before.audit, summary),
     }
   }
 
   const { after, install, runs } = verified
   const newWarnings = after.audit.warnings.filter((w) => !warnings.includes(w))
+  const { fixed, remaining, alsoChanged, upgrade } = result
   const fix: FixReport = {
-    ...result, summary,
+    package: only,
+    fixed, remaining, alsoChanged, upgrade, summary,
     checks: runs.map(({ root, name, state }, i) => ({ root, name, before: baseline[i]!.state, after: state })),
     draftReasons: [
       ...(stopped ? [stopped] : []),
@@ -180,7 +221,10 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, note
         ? [`The check "${checkLabel(c)}" passed before the update; now: ${c.state}.`] : []))),
       ...(newWarnings.length ? ['The audit after the update is less complete than the one before it, see "Not fully audited".'] : []),
     ],
-    reviewFirst: await findReviewFirst(await repo.changedFiles(), repo.versions),
+    reviewFirst: [
+      ...(skipBreaking ? breakingSteps(before, after).map((step) => `Step that may break, although such updates were to be skipped: ${step}`) : []),
+      ...await findReviewFirst(await repo.changedFiles(), repo.versions),
+    ],
     warnings: [...new Set([...warnings, ...newWarnings])],
   }
 
@@ -200,13 +244,26 @@ async function checkClaude(project: Project, log: Log, signal?: AbortSignal) {
   if (code !== 0) throw new Error('Claude Code is not logged in, run "claude" once and log in')
 }
 
-/** Fixes projects strictly one after another, because e2e tests use fixed ports. A failure does not stop the rest. */
+/** One pull request to make: for all packages of a project, or for one of them. */
+export interface FixTask { project: Project; package: string | null }
+
+/** Runs the tasks strictly one after another, because e2e tests use fixed ports. A failure does not stop the rest.
+ *  A package that an earlier pull request of this run already brought to its goal gets no other one. */
 export async function fixProjects(
-  projects: Project[], options: FixOptions & { onOutcome?: (outcome: FixOutcome) => void } = {},
+  tasks: FixTask[], options: Omit<FixOptions, 'package' | 'baselines'> & { onOutcome?: (outcome: FixOutcome) => void } = {},
 ): Promise<FixOutcome[]> {
   const outcomes: FixOutcome[] = []
-  for (const project of projects) {
-    const outcome = await fixProject(project, options)
+  const baselines = new Map<string, Baseline>()
+  const included = new Map<string, { url: string; by: string }>()
+  for (const { project, package: only } of tasks) {
+    const other = only && included.get(`${project.path} ${only}`)
+    const outcome: FixOutcome = other ? { project, goal: options.goal ?? 'safe', package: only, log: null, leftover: null, status: 'included', ...other }
+      : await fixProject(project, { ...options, package: only, baselines })
+    if (only && outcome.status === 'opened') {
+      const { upgrade, fixed, remaining } = outcome.report
+      const unfinished = new Set((upgrade?.behind ?? remaining).map((p) => p.name))
+      for (const { name } of upgrade?.upgraded ?? fixed) if (!unfinished.has(name)) included.set(`${project.path} ${name}`, { url: outcome.url, by: only })
+    }
     outcomes.push(outcome)
     options.onOutcome?.(outcome)
   }

@@ -1,7 +1,7 @@
 // Inlined into the HTML report by html.ts. Everything in the data comes from lockfiles
 // and the npm registry, so it reaches the DOM only as text, never as markup.
 /** @import { Outdated, Severity, Vulnerability } from '../audit.ts' */
-/** @import { PageData } from '../html.ts' */
+/** @import { PageData, PageUpdate } from '../html.ts' */
 /** @typedef {PageData['projects'][number]} Run */
 /** @typedef {Node | string | number | null | false | undefined} Child */
 /** @template T @typedef {{ run: Run, item: T }} Entry */
@@ -14,6 +14,10 @@ const SEVERITIES = /** @type {const} */ (['critical', 'high', 'moderate', 'low',
 const BUMPS = /** @type {const} */ (['major', 'minor', 'patch'])
 const STATUS = { failed: 'Failed', incomplete: 'Incomplete', vulnerable: 'Vulnerable', outdated: 'Outdated', clean: 'Clean' }
 const PAGE_SIZE = 200
+/** Pull requests of one project in the table of all projects. */
+const PULLS = 6
+/** Pull requests of one package in a list; the opened row has all of them. */
+const BADGES = 3
 
 /* ---------- DOM helpers ---------- */
 
@@ -112,8 +116,8 @@ function externalLink(url, text, before) {
 
 /** "#12" from the address of a pull request. @param {string} url */
 const pullNumber = (url) => `#${url.match(/\/pull\/(\d+)/)?.[1] ?? '?'}`
-/** @param {Run} run @param {string} [text] */
-const pullLink = ({ update }, text = '') => update?.url && externalLink(update.url, `${text}${pullNumber(update.url)}`, 'pull')
+/** @param {PageUpdate} update @param {string} [text] */
+const pullLink = (update, text = '') => update.url && externalLink(update.url, `${text}${pullNumber(update.url)}`, 'pull')
 
 /** Adds rows in portions, so thousands of them stay fast. @template T @param {HTMLElement} parent @param {T[]} items @param {(item: T) => Node} render */
 function addRows(parent, items, render) {
@@ -158,15 +162,36 @@ const unique = (items) => [...new Set(items)]
 const warningsOf = (run) => (run.ok ? unique(run.result.warnings) : [])
 /** Entries that are only deprecated have nothing newer to move to. @param {Outdated} o */
 const isOutdated = (o) => o.latest !== o.current
+/** The audit counts a minor step below 1.0 as major too. @param {Outdated} o */
+const isRisky = (o) => isOutdated(o) && o.bump === 'major'
+/** @param {Run} run */
+const outdatedIn = (run) => (run.ok ? run.result.outdated.filter(isOutdated).length : 0)
 
 const audited = data.projects.filter((run) => run.ok)
 const failed = data.projects.filter((run) => !run.ok)
 const incomplete = data.projects.filter((run) => run.status === 'incomplete')
 /** @type {Entry<Vulnerability>[]} */
 const allVulnerabilities = audited.flatMap((run) => run.result.vulnerabilities.map((item) => ({ run, item })))
-/** The versions that replace it in the pull request, or null if that does not fix it. @param {Entry<Vulnerability>} entry */
-const fixedTo = ({ run, item }) => (run.ok && run.update?.fixed[run.result.vulnerabilities.indexOf(item)]) || null
-const updated = data.projects.some((run) => run.update)
+/** The first pull request that fixes it, and the versions that replace it there; null if none does. @param {Entry<Vulnerability>} entry */
+function fixedTo({ run, item }) {
+  const i = run.ok ? run.result.vulnerabilities.indexOf(item) : -1
+  for (const update of run.updates) {
+    const to = update.fixed[i]
+    if (to) return { update, to }
+  }
+  return null
+}
+/** The same for an outdated dependency. @param {Entry<Outdated>} entry */
+function upgradedTo({ run, item }) {
+  const i = run.ok ? run.result.outdated.indexOf(item) : -1
+  for (const update of run.updates) {
+    const to = update.upgraded[i]
+    if (to) return { update, to }
+  }
+  return null
+}
+const updated = data.projects.some((run) => run.updates.length)
+const upgrading = data.projects.some((run) => run.updates.some((u) => u.goal === 'latest'))
 /** @type {Entry<Outdated>[]} */
 const allOutdated = audited.flatMap((run) => run.result.outdated.map((item) => ({ run, item })))
 
@@ -213,15 +238,23 @@ function few(values, max = 3) {
 }
 /** @param {{ dev: boolean }} x */
 const typeOf = (x) => (x.dev ? 'dev' : 'production')
-const breaking = () => h('span', { class: 'tag breaking', title: 'The fix may contain breaking changes' }, 'may break')
+const breaking = () => h('span', { class: 'tag breaking', title: 'The new version may contain breaking changes' }, 'may break')
 /** @param {Vulnerability} v */
 const fixText = (v) => (v.fix ? h('span', {}, h('code', {}, v.fix), v.fixIsBreaking && ' ', v.fixIsBreaking && breaking()) : 'no fix yet')
 
 /** @param {Entry<Vulnerability>} entry */
 function fixedCell(entry) {
-  const to = fixedTo(entry)
-  return to ? h('span', {}, labelled('check', 'Fixed:'), to.length ? h('code', {}, to.join(', ')) : 'removed', ' in ', pullLink(entry.run)) : 'not fixed'
+  const fix = fixedTo(entry)
+  return fix ? h('span', {}, labelled('check', 'Fixed:'), fix.to.length ? h('code', {}, fix.to.join(', ')) : 'removed', ' in ', pullLink(fix.update)) : 'not fixed'
 }
+/** @param {Entry<Outdated>} entry */
+function upgradedCell(entry) {
+  const upgrade = upgradedTo(entry)
+  return upgrade ? h('span', {}, labelled('check', 'Upgraded:'), h('code', {}, upgrade.to.join(', ')), ' in ', pullLink(upgrade.update)) : 'not upgraded'
+}
+
+/** The columns of a package list. @param {boolean} across */
+const listClass = (across) => `list${across ? '' : ' alone'}${updated ? ' updated' : ''}`
 
 /** One row per package; details are built when opened. @param {Child[]} cells @param {() => Child[]} body */
 function disclosure(cells, body) {
@@ -237,24 +270,46 @@ function disclosure(cells, body) {
 const projectsCell = (group, across) =>
   across && h('span', { class: 'where' }, few(projectsOf(group).map((r) => r.project.name)))
 
-/** The green tick only if every finding is fixed. @param {Entry<Vulnerability>[]} entries */
-function fixedTag(entries) {
-  const n = entries.filter(fixedTo).length
-  if (!n) return null
-  return n === entries.length ? tag('fixed', 'Fixed in pull request') : tag('partly', `${n} of ${entries.length} fixed in pull requests`)
+/**
+ * Badges that open the pull requests of a package. The green tick only if every finding is done.
+ * @template T @param {Entry<T>[]} entries @param {(entry: Entry<T>) => { update: PageUpdate } | null} find @param {string} done
+ */
+function pullsCell(entries, find, done) {
+  if (!updated) return null
+  /** @type {Map<PageUpdate, Run>} */
+  const pulls = new Map()
+  let n = 0
+  for (const entry of entries) {
+    const update = find(entry)?.update
+    if (!update) continue
+    n++
+    pulls.set(update, entry.run)
+  }
+  const all = n === entries.length
+  const badges = [...pulls].slice(0, BADGES).map(([{ url }, run], i) => {
+    const number = pullNumber(url ?? '')
+    const text = i ? number : `${all ? done : `${n} of ${entries.length} ${done.toLowerCase()}`} in ${number}`
+    const badge = externalLink(url ?? '', text, all ? 'check' : 'pull')
+    badge.setAttribute('class', `tag ${all ? 'fixed' : 'partly'}`)
+    badge.setAttribute('title', `Open pull request ${number} of ${run.project.name}`)
+    return badge
+  })
+  return h('span', { class: 'pulls' }, ...badges, pulls.size > BADGES && `and ${pulls.size - BADGES} more`)
 }
 
-/** @param {Run} run */
-function updateNotice(run) {
-  const { update } = run
-  if (!update) return null
+/** @param {PageUpdate} update @param {Run} run */
+function updateNotice(update, run) {
+  const latest = update.goal === 'latest'
   const n = update.fixed.filter(Boolean).length
+  const newer = update.upgraded.filter(Boolean).length
+  const subject = `${latest ? 'Latest versions' : 'Vulnerable dependencies'}${update.package ? `, ${update.package}` : ''}`
   const title = { ready: 'Pull request ready for review', draft: 'Pull request opened, NOT READY to merge', existing: 'Earlier pull request is open', none: 'Not updated' }[update.state]
   return h('div', { class: `notice ${update.state === 'ready' ? 'done' : ''}` },
-    h('h2', {}, icon(update.state === 'ready' ? 'circleCheck' : update.state === 'none' ? 'info' : 'pull'), title),
+    h('h2', {}, icon(update.state === 'ready' ? 'circleCheck' : update.state === 'none' ? 'info' : 'pull'), `${subject}: ${title}`),
+    newer > 0 && h('p', {}, tag('fixed', `${newer} of ${count(outdatedIn(run), 'outdated dependency', 'outdated dependencies')} upgraded`)),
     n > 0 && h('p', {}, tag('fixed', `${n} of ${count(update.fixed.length, 'vulnerable package version')} fixed`), ` The default branch stays vulnerable until you merge it.`),
     h('ul', {}, ...update.notes.map((note) => h('li', {}, note))),
-    update.url && h('p', { class: 'open' }, pullLink(run, 'Open pull request ')))
+    update.url && h('p', { class: 'open' }, pullLink(update, 'Open pull request ')))
 }
 
 /** @param {Group<Vulnerability>} group @param {boolean} across show projects */
@@ -266,10 +321,11 @@ function vulnerabilityRow(group, across) {
   return disclosure(
     [
       h('span', {}, tag(severity)),
-      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(versions)), fixedTag(group.entries)),
+      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(versions))),
       h('span', { class: 'change' }, fixes.some((f) => f.fix) && labelled('arrow', 'Fix:'),
         ...fixes.slice(0, 2).flatMap(({ fix, risky }, i) => [i > 0 && ', ', fix ? h('code', {}, fix) : 'no fix yet', risky && ' ', risky && breaking()]),
         fixes.length > 2 && ` and ${fixes.length - 2} more`),
+      pullsCell(group.entries, fixedTo, 'Fixed'),
       projectsCell(group, across),
     ],
     () => {
@@ -305,10 +361,10 @@ function vulnerabilityRow(group, across) {
 
 /** @param {Entry<Outdated>[]} entries @param {string} label @param {boolean} across */
 const outdatedTable = (entries, label, across) =>
-  table(label, [across ? 'Project' : 'Package', 'Current', 'Compatible', 'Latest', 'Update', 'Type', 'Used by'], entries, ({ run, item }) => [
+  table(label, [across ? 'Project' : 'Package', 'Current', 'Compatible', 'Latest', 'Update', ...(upgrading ? ['Pull request'] : []), 'Type', 'Used by'], entries, ({ run, item }) => [
     across ? projectLink(run) : h('b', {}, item.name),
     h('code', {}, item.current), item.compatible ? h('code', {}, item.compatible) : '-', h('code', {}, item.latest),
-    isOutdated(item) ? tag(item.bump) : '-', typeOf(item),
+    isOutdated(item) ? h('span', {}, tag(item.bump), isRisky(item) && ' ', isRisky(item) && breaking()) : '-', ...(upgrading ? [isOutdated(item) ? upgradedCell({ run, item }) : '-'] : []), typeOf(item),
     h('td', { class: 'long' }, item.workspaces.map((w) => join(item.root, w)).join(', ')),
   ])
 
@@ -326,7 +382,8 @@ function outdatedRow(group, across) {
     [
       h('span', {}, bump ? tag(bump) : tag('deprecated')),
       h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(items.map((o) => o.current))), bump && deprecated && tag('deprecated')),
-      h('span', { class: 'change' }, labelled('arrow', 'Latest:'), h('code', {}, few(items.map((o) => o.latest)))),
+      h('span', { class: 'change' }, labelled('arrow', 'Latest:'), h('code', {}, few(items.map((o) => o.latest))), items.some(isRisky) && ' ', items.some(isRisky) && breaking()),
+      pullsCell(group.entries.filter((e) => isOutdated(e.item)), upgradedTo, 'Upgraded'),
       projectsCell(group, across),
     ],
     () => [deprecated && deprecations(group.entries, across), outdatedTable(group.entries, across ? `Projects with ${group.name}` : `Where ${group.name} is used`, across)],
@@ -369,32 +426,44 @@ function projectsView() {
       }),
     ]
   }
-  /** @param {Run} run */
-  const pullCell = (run) => {
-    const { update } = run
-    if (!update) return '-'
-    if (!update.url) return 'not updated'
-    const n = update.fixed.filter(Boolean).length
-    return h('span', {}, pullLink(run), ' ',
-      update.state === 'existing' ? 'opened earlier' : n === update.fixed.length ? tag('fixed', `${n} of ${n} fixed`) : `${n} of ${update.fixed.length} fixed`,
+  /** @param {PageUpdate} update @param {Run} run */
+  const pullState = (update, run) => {
+    const latest = update.goal === 'latest'
+    if (!update.url) return h('div', {}, update.package && `${update.package}: `, latest ? 'not upgraded' : 'not updated')
+    const items = !run.ok ? [] : latest ? run.result.outdated : run.result.vulnerabilities
+    const own = [...items.entries()].filter(([, item]) => (!update.package || item.name === update.package) && (!('latest' in item) || isOutdated(item)))
+    const n = own.filter(([i]) => (latest ? update.upgraded : update.fixed)[i]).length
+    const total = own.length
+    const done = `${latest ? 'upgraded' : 'fixed'}${update.package ? `: ${update.package}` : ''}`
+    return h('div', {}, pullLink(update), ' ',
+      update.state === 'existing' ? 'opened earlier' : n === total ? tag('fixed', `${n} of ${n} ${done}`) : `${n} of ${total} ${done}`,
       update.state === 'draft' && ' ', update.state === 'draft' && tag('incomplete', 'Not ready'))
   }
-  const fixed = allVulnerabilities.filter(fixedTo).length
+  /** @param {Run} run */
+  const pullCell = (run) => (run.updates.length ? h('div', {}, ...run.updates.slice(0, PULLS).map((u) => pullState(u, run)), run.updates.length > PULLS && h('div', {}, `and ${run.updates.length - PULLS} more, see the project`)) : '-')
   const warnings = data.projects.reduce((n, run) => n + warningsOf(run).length, 0)
-  const packages = unique(allVulnerabilities.map((e) => e.item.name)).length
-  const affected = unique(allVulnerabilities.map((e) => e.run)).length
   const outdated = allOutdated.filter((e) => isOutdated(e.item))
+  /** Packages, and how many of them are done everywhere. @template T @param {Entry<T>[]} entries @param {(item: T) => string} nameOf @param {(entry: Entry<T>) => unknown} find */
+  const progress = (entries, nameOf, find) => {
+    const left = new Set(entries.filter((e) => !find(e)).map((e) => nameOf(e.item)))
+    const total = unique(entries.map((e) => nameOf(e.item))).length
+    return { total, done: total - left.size }
+  }
+  const vulnerable = progress(allVulnerabilities, (v) => v.name, fixedTo)
+  const newer = progress(outdated, (o) => o.name, upgradedTo)
+  const changed = allVulnerabilities.some(fixedTo) || outdated.some(upgradedTo)
   const headline = !audited.length ? 'No project could be audited'
-    : packages ? `${count(packages, 'distinct vulnerable package')} in ${affected} of ${count(audited.length, 'audited project')}`
+    : vulnerable.total ? count(vulnerable.total, 'vulnerable package')
     : failed.length || incomplete.length ? 'No known vulnerabilities in what was checked'
     : 'No known vulnerabilities'
 
   return [
-    h('h1', { tabindex: '-1' }, headline),
-    audited.length > 0 && h('p', {}, outdated.length
-      ? `${count(unique(outdated.map((e) => e.item.name)).length, 'direct dependency', 'direct dependencies')} can be updated.`
-      : 'No updates found for direct dependencies.'),
-    fixed > 0 && h('p', {}, tag('fixed', `${fixed} of ${count(allVulnerabilities.length, 'vulnerable finding')} fixed in pull requests`), ` The numbers below are from before the update and hold until you merge.`),
+    h('div', { class: 'summary' },
+      h('h1', { tabindex: '-1' }, headline),
+      audited.length > 0 && h('span', {}, newer.total ? `${count(newer.total, 'package')} can be updated` : 'No updates found'),
+      vulnerable.done > 0 && tag('fixed', `${vulnerable.done} of ${vulnerable.total} fixed in pull requests`),
+      newer.done > 0 && tag('fixed', `${newer.done} of ${newer.total} updated in pull requests`)),
+    changed && h('p', { class: 'path' }, 'The numbers below are from before the update.'),
     coverage(),
     h('div', { class: 'scroll', tabindex: '0', role: 'region', 'aria-label': 'Projects' }, h('table', { class: 'matrix' },
       h('thead', {},
@@ -434,7 +503,7 @@ function listView(options, filters, entries, by) {
 
   /** @param {Group<T>[]} groups @param {boolean} across */
   const packageList = (groups, across) => {
-    const list = h('div', { class: across ? 'list' : 'list alone' })
+    const list = h('div', { class: listClass(across) })
     return [list, addRows(list, groups, (group) => by.row(group, across))]
   }
 
@@ -554,13 +623,13 @@ function projectView(run) {
   const vulnerabilities = groupByName(result.vulnerabilities.map((item) => ({ run, item })), (v) => v.name, severityRank)
   const outdated = result.outdated.map((item) => ({ run, item })).sort((a, b) => bumpRank(a.item) - bumpRank(b.item))
   const newer = outdated.filter((e) => isOutdated(e.item))
-  const list = h('div', { class: 'list alone' })
+  const list = h('div', { class: listClass(false) })
   const more = addRows(list, vulnerabilities, (group) => vulnerabilityRow(group, false))
   return [
     ...head,
     result.source && h('p', { class: 'path' }, labelled('branch', 'Audited commit, the latest from origin:', result.source.branch, ' ', h('code', {}, result.source.commit.slice(0, 7)))),
     h('p', { class: 'path' }, labelled('bot', 'Markdown for AI agents:', run.report)),
-    updateNotice(run),
+    ...run.updates.map((u) => updateNotice(u, run)),
     warnings.length > 0 && h('div', { class: 'notice' }, h('h2', {}, icon('triangle'), 'Not fully checked'), h('ul', {}, ...warnings.map((w) => h('li', {}, w)))),
     h('h2', {}, icon('shield'), `Vulnerable packages (${vulnerabilities.length}${vulnerabilities.length < result.vulnerabilities.length ? `, in ${result.vulnerabilities.length} versions` : ''})`),
     vulnerabilities.length ? list : h('p', {}, warnings.length ? 'No known vulnerabilities in what was checked.' : 'No known vulnerabilities.'),
