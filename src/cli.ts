@@ -1,17 +1,15 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { parseArgs, styleText } from 'node:util'
-import * as p from '@clack/prompts'
-import { detect } from './detect.ts'
+import { describeRoots, detect } from './detect.ts'
 import { openFile } from './open.ts'
 import { summarize } from './report.ts'
 import { runAudit, type ProjectRun } from './run.ts'
-import { addProject, latestPage, latestReport, loadProjects, removeProjects, type Project } from './store.ts'
+import { addProject, latestPage, latestReport, loadProjects, removeProjects, short, type Project } from './store.ts'
 
 const HELP = `upgrader: audit dependencies across your Node.js projects
 
-  upgrader                      choose an action and projects interactively
+  upgrader                      choose projects and an action in a full-screen interface
   upgrader add <folder...>      add projects
   upgrader remove <name...>     forget projects (their files are not touched)
   upgrader list                 show projects
@@ -24,15 +22,12 @@ An audit writes one HTML page for all its projects and opens it in the browser;
 --no-open only prints its path.
 `
 
-const short = (path: string) => path.replace(homedir(), '~')
-
 async function add(folders: string[]) {
   for (const folder of folders) {
     try {
       const { project, added } = await addProject(folder)
       const { roots } = await detect(project.path)
-      const found = roots.map((r) => `${r.pm}, ${r.manifests.size} package.json${r.path === '.' ? '' : ` in ${r.path}`}`).join('; ')
-      console.log(`${added ? 'Added' : 'Already added'}: ${project.name} (${found || 'no supported lockfile, audit will fail'})`)
+      console.log(`${added ? 'Added' : 'Already added'}: ${project.name} (${describeRoots(roots)})`)
     } catch (error) {
       fail(`${folder}: ${(error as Error).message}`)
     }
@@ -81,49 +76,12 @@ async function pick(names: string[]): Promise<Project[]> {
   })
 }
 
-/** Ends the program quietly when the user presses Esc or Ctrl+C. */
-function answered<T>(value: T): Exclude<T, symbol> {
-  if (p.isCancel(value)) {
-    p.cancel('Cancelled')
-    process.exit(0)
-  }
-  return value as Exclude<T, symbol>
-}
-
-async function interactive() {
-  p.intro('upgrader')
-  const projects = await loadProjects()
-  const action = projects.length
-    ? answered(
-        await p.select({
-          message: 'What do you want to do?',
-          options: [
-            { value: 'audit', label: 'Audit', hint: 'vulnerabilities and outdated packages, changes nothing' },
-            { value: 'add', label: 'Add a project' },
-            { value: 'remove', label: 'Remove projects from the list' },
-          ],
-        }),
-      )
-    : 'add'
-  if (action === 'add') {
-    const folder = answered(await p.text({ message: 'Project folder', placeholder: '~/projects/my-app', validate: (v) => (v?.trim() ? undefined : 'Enter a folder') }))
-    return add([folder])
-  }
-  const names = answered(
-    await p.multiselect({
-      message: 'Which projects? (space to select, a for all, enter to confirm)',
-      options: projects.map((x) => ({ value: x.name, label: x.name, hint: short(x.path) })),
-    }),
-  )
-  if (action === 'remove') return removeProjects(names)
-  return runAudits(await pick(names), true)
-}
-
 async function main([command, ...args]: string[]) {
   switch (command) {
     case undefined:
-      if (!process.stdin.isTTY) return console.log(HELP)
-      return interactive()
+      if (!process.stdin.isTTY || !process.stdout.isTTY) return console.log(HELP)
+      // Loaded only here, so that the other commands start without the interface.
+      return (await import('./tui/main.ts')).startTui()
     case 'add':
       if (!args.length) throw new Error('usage: upgrader add <folder...>')
       return add(args)

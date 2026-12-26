@@ -1,0 +1,121 @@
+import { loadProjects, short } from '../store.ts'
+import { actionsScreen } from './actions.ts'
+import { addScreen } from './add.ts'
+import type { App, Screen } from './app.ts'
+import { shortcut } from './keys.ts'
+import type { Hint } from './layout.ts'
+import { move, scrolled, scrollTo, toggle, toggleAll, triState } from './list.ts'
+import { removeScreen } from './remove.ts'
+import { ago, lastAudit, MARKS, type LastAudit } from './status.ts'
+import { cut, pad, width, wrap, type Line, type Span } from './text.ts'
+
+const BOX = { none: '[ ]', some: '[-]', all: '[x]' }
+const QUIT: Hint = { key: 'q', label: 'quit' }
+const ADD: Hint = { key: 'n', label: 'add project' }
+
+/** Widths of the name, path and last audit columns; a column of 0 is left out. */
+export function columnWidths(space: number, names: number, paths: number, audits: number, shortAudits: number) {
+  const audit = names + 2 + audits <= space ? audits : shortAudits
+  // A status cut in half could mislead, so the name gives way first.
+  const name = Math.min(names, Math.max(4, space - audit - 2))
+  const path = Math.min(paths, space - name - audit - 4)
+  return { name, path: path >= 10 ? path : 0, audit }
+}
+
+export function projectsScreen(app: App): Screen & { load(focus?: string): Promise<void> } {
+  let state: 'loading' | 'ready' | { error: string } = 'loading'
+  let audits = new Map<string, LastAudit>()
+  /** 0 is the "All" row. */
+  let cursor = 0
+  let offset = 0
+  let page = 1
+
+  async function load(focus?: string) {
+    try {
+      app.projects = await loadProjects()
+      state = 'ready'
+    } catch (error) {
+      state = { error: (error as Error).message }
+      app.projects = []
+    }
+    const names = app.projects.map((p) => p.name)
+    app.selected = new Set(names.filter((n) => app.selected.has(n) || n === focus))
+    if (focus) cursor = names.indexOf(focus) + 1
+    cursor = Math.min(cursor, names.length)
+    app.changed()
+    audits = new Map(await Promise.all(app.projects.map(async (p): Promise<[string, LastAudit]> =>
+      [p.name, app.failed.has(p.name) ? { state: 'failed', text: 'audit failed' } : await lastAudit(p)])))
+    app.changed()
+  }
+
+  function table(columns: number, rows: number): Line[] {
+    const names = app.projects.map((p) => p.name)
+    const cells = app.projects.map((project) => {
+      const audit = audits.get(project.name)
+      if (!audit) return { project, style: 'dim' as const, brief: '…', full: '…' }
+      const [symbol, style] = MARKS[audit.state]
+      const brief = `${symbol} ${audit.text}`
+      return { project, style, brief, full: audit.date ? `${brief}, ${ago(audit.date)}` : brief }
+    })
+    const all = `All (${names.length})`
+    const longest = (texts: string[]) => Math.max(...texts.map(width))
+    const size = columnWidths(columns - 8, longest([...names, all]), longest(app.projects.map((p) => short(p.path))),
+      longest([...cells.map((c) => c.full), 'Last audit']), longest([...cells.map((c) => c.brief), 'Last audit']))
+    const line = (index: number, box: string, name: string, path: string, audit: Span): Line => [
+      ' ', index === cursor ? ['❯', ['cyan', 'bold']] : ' ', ' ', index === cursor ? [box, ['cyan', 'bold']] : box, ' ',
+      index === cursor || index === 0 ? [pad(name, size.name), 'bold'] : pad(name, size.name),
+      ...(size.path ? ['  ', [pad(path, size.path), 'dim'] as const] : []), '  ', audit,
+    ]
+    const header = line(0, BOX[triState(names, app.selected)], all, 'Folder', ['Last audit', 'dim'])
+    const items = cells.map(({ project, style, brief, full }, i) =>
+      line(i + 1, app.selected.has(project.name) ? BOX.all : BOX.none, project.name, short(project.path),
+        [width(full) <= size.audit ? full : cut(brief, size.audit), style]))
+    if (rows < 2) return [[header, ...items][cursor]!]
+    page = rows - 1
+    offset = scrollTo(offset, cursor - 1, items.length, page)
+    return [header, ...scrolled(items, offset, page)]
+  }
+
+  return {
+    title: 'Projects',
+    load,
+    hints() {
+      if (state === 'loading') return [QUIT]
+      if (state !== 'ready') return [{ key: 'r', label: 'read again' }, QUIT]
+      if (!app.projects.length) return [ADD, QUIT]
+      return [
+        { key: 'Space', label: 'select' }, { key: 'Enter', label: 'choose action' }, { key: 'a', label: 'all/none' }, QUIT,
+        ADD, { key: 'd', label: 'remove selected' }, { key: '↑↓', label: 'move' }, { key: 'PgUp PgDn Home End', label: 'jump' },
+      ]
+    },
+    body(columns, rows) {
+      const text = (...parts: string[]) => ({ lines: parts.flatMap((p) => (p ? wrap(p, columns - 4) : [''])).map((row): Line => ['  ', row]) })
+      if (state === 'loading') return text('Loading projects…')
+      if (state !== 'ready') return text(`✗ ${state.error}`, '', 'Nothing was changed. Fix the file, then press r.')
+      if (!app.projects.length) {
+        return text('No projects yet.', '', 'Press n to add the folder of a Node.js project. upgrader only reads it: an audit never changes your files.')
+      }
+      return { lines: table(columns, rows) }
+    },
+    press(key) {
+      const name = shortcut(key)
+      if (name === 'q') return app.host.quit()
+      if (state === 'loading') return
+      if (state !== 'ready') {
+        if (name === 'r') void load()
+        return
+      }
+      if (name === 'n') return app.show(addScreen(app))
+      const names = app.projects.map((p) => p.name)
+      if (!names.length) return
+      const to = move(cursor, names.length, name, page)
+      if (to !== null) cursor = to
+      else if (name === 'a' || (name === 'space' && cursor === 0)) app.selected = toggleAll(names, app.selected)
+      else if (name === 'space') app.selected = toggle(app.selected, names[cursor - 1]!)
+      else if (name === 'enter' || name === 'd' || name === 'delete') {
+        if (!app.selected.size) app.notify('current', 'Nothing is selected. Press Space to select a project, or a for all.', true)
+        else app.show(name === 'enter' ? actionsScreen(app) : removeScreen(app))
+      }
+    },
+  }
+}

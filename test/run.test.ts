@@ -14,7 +14,7 @@ after(() => rm(home, { recursive: true }))
 const { embedJson, renderPage } = await import('../src/html.ts')
 const { projectStatus } = await import('../src/report.ts')
 const { runAudit } = await import('../src/run.ts')
-const { latestPage } = await import('../src/store.ts')
+const { latestPage, latestReport } = await import('../src/store.ts')
 
 const project = (name: string): Project => ({ name, path: `/projects/${name}` })
 const result = (name: string, extra: Partial<AuditResult> = {}): AuditResult => ({
@@ -63,4 +63,18 @@ test('one failure, in the audit or in saving, does not lose the other projects',
 test('a page is written even when every project failed', async () => {
   const run = await runAudit([project('a')], undefined, async () => { throw new Error('offline') })
   assert.deepEqual(readData(await readFile(run.page!, 'utf8')).projects.map((p) => p.status), ['failed'])
+})
+
+test('an aborted run saves and reports nothing more', async () => {
+  const before = await latestPage()
+  const abort = new AbortController()
+  const seen: string[] = []
+  const run = runAudit([project('stopped')], (r) => seen.push(r.project.name), async ({ name }) => {
+    abort.abort()
+    return result(name)
+  }, abort.signal)
+  await assert.rejects(run, { name: 'AbortError' })
+  assert.deepEqual(seen, [])
+  assert.equal(await latestReport('stopped'), null)
+  assert.equal(await latestPage(), before)
 })

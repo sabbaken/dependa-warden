@@ -82,6 +82,11 @@ export async function detect(dir: string): Promise<Detected> {
   return { roots: [...roots.values()], warnings, privateScopes }
 }
 
+/** What an audit of the project would cover, in a few words. */
+export const describeRoots = (roots: Root[]) =>
+  roots.map((r) => `${r.pm}, ${r.manifests.size} package.json${r.path === '.' ? '' : ` in ${r.path}`}`).join('; ') ||
+  'no supported lockfile, audit will fail'
+
 const hasDeps = (m: Manifest) =>
   Object.keys({ ...m.dependencies, ...m.devDependencies, ...m.optionalDependencies }).length > 0
 

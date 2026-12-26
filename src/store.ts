@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type { AuditResult } from './audit.ts'
 import { renderReport } from './report.ts'
@@ -11,9 +11,16 @@ export interface Project { name: string; path: string }
 export const HOME = process.env.UPGRADER_HOME ?? join(homedir(), '.upgrader')
 const FILE = join(HOME, 'projects.json')
 
+/** The path for display, with the home folder as "~". */
+export const short = (path: string) => (path === homedir() || path.startsWith(homedir() + sep) ? `~${path.slice(homedir().length)}` : path)
+
 export async function loadProjects(): Promise<Project[]> {
   try {
-    return JSON.parse(await readFile(FILE, 'utf8')) as Project[]
+    const projects = JSON.parse(await readFile(FILE, 'utf8')) as Project[]
+    if (!Array.isArray(projects) || !projects.every((p) => typeof p?.name === 'string' && typeof p.path === 'string')) {
+      throw new Error('not a list of projects')
+    }
+    return projects
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw new Error(`cannot read ${FILE}: ${(error as Error).message}`)

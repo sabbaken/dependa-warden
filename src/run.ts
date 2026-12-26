@@ -15,9 +15,10 @@ export interface AuditRun {
   pageError?: string
 }
 
-/** Audits the projects, saves all reports and prints nothing. `onProgress` is called as each project finishes. */
+/** Audits the projects, saves all reports and prints nothing. `onProgress` is called as each project finishes.
+ *  Aborting rejects the run: nothing more is reported or saved, though requests already sent finish on their own. */
 export async function runAudit(
-  projects: Project[], onProgress: (run: ProjectRun) => void = () => {}, auditProject = audit,
+  projects: Project[], onProgress: (run: ProjectRun) => void = () => {}, auditProject = audit, signal?: AbortSignal,
 ): Promise<AuditRun> {
   const date = new Date().toISOString()
   const runs = await Promise.all(
@@ -25,14 +26,17 @@ export async function runAudit(
       let run: ProjectRun
       try {
         const result = await auditProject(project)
+        signal?.throwIfAborted()
         run = { project, ok: true, result, report: await saveReport(result) }
       } catch (error) {
         run = { project, ok: false, error: (error as Error).message }
       }
+      signal?.throwIfAborted()
       onProgress(run)
       return run
     }),
   )
+  signal?.throwIfAborted()
   try {
     return { date, projects: runs, page: await savePage(date, await renderPage(date, runs)) }
   } catch (error) {

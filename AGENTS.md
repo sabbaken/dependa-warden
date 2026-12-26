@@ -7,6 +7,8 @@ CLI that audits dependencies across several local Node.js / JavaScript / TypeScr
 - An audit is read-only: it reads lockfiles and package.json files and asks the npm registry. It never installs or runs anything in the audited project.
 - Never show an unchecked thing as clean. Add a warning to the report, or fail that project.
 - Markdown and JSON reports are for agents, one per project. People get one self-contained HTML page per run (`src/html.ts`, `src/page/`): no network, and all data in it is untrusted.
+- `upgrader` without arguments is a full-screen interface in `src/tui/`, drawn by hand: a screen returns rows of spans, and `layout.ts` keeps the key hints at the bottom. Add an action in `actions.ts`. Never write to the terminal while it is open.
+- Names, paths and errors are untrusted text: put them on the screen only as spans, which `text.ts` cleans and measures.
 - User data (project list, reports) lives in `~/.upgrader`. Set `UPGRADER_HOME` to a temporary folder when testing by hand.
 
 Decided for the next stages (fix security, upgrade):
