@@ -119,10 +119,10 @@ button:hover { background: var(--soft); }
 .project .list summary { scroll-margin-top: 48px; }
 
 .list { border-top: 1px solid var(--line); }
-.list summary { display: grid; grid-template-columns: 14px 108px minmax(0, 3fr) minmax(0, 2fr) minmax(0, 2fr); gap: 2px 12px; padding: 6px 4px; cursor: pointer; list-style: none; overflow-wrap: anywhere; }
-.list.alone summary { grid-template-columns: 14px 108px minmax(0, 2fr) minmax(0, 3fr); }
-.list.updated summary { grid-template-columns: 14px 108px minmax(0, 3fr) minmax(0, 2fr) 190px minmax(0, 2fr); }
-.list.updated.alone summary { grid-template-columns: 14px 108px minmax(0, 2fr) minmax(0, 2fr) 190px; }
+.list summary { display: grid; grid-template-columns: 14px 108px minmax(0, 3fr) minmax(0, 2fr) 80px minmax(0, 2fr); gap: 2px 12px; padding: 6px 4px; cursor: pointer; list-style: none; overflow-wrap: anywhere; }
+.list.alone summary { grid-template-columns: 14px 108px minmax(0, 2fr) minmax(0, 1fr) minmax(80px, 2fr); }
+.list.updated summary { grid-template-columns: 14px 108px minmax(0, 3fr) minmax(0, 2fr) 80px 190px minmax(0, 2fr); }
+.list.updated.alone summary { grid-template-columns: 14px 108px minmax(0, 2fr) minmax(0, 1fr) 80px minmax(190px, 1fr); }
 .list summary::-webkit-details-marker { display: none; }
 .list summary::before { content: ''; width: 7px; height: 7px; margin: 6px 0 0 2px; border: solid var(--dim); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
 .list details[open] > summary::before { transform: rotate(45deg); }
@@ -148,8 +148,8 @@ a.tag:hover { text-decoration: underline; }
   .title { width: 100%; }
   main { padding: 18px 14px 48px; }
   .list summary, .list.alone summary, .list.updated summary, .list.updated.alone summary { grid-template-columns: 14px 108px minmax(0, 1fr); }
-  .list .change, .list .where, .list .pulls { grid-column: 3; }
-  .list .pulls:empty { display: none; }
+  .list .change, .list .risk, .list .where, .list .pulls { grid-column: 3; }
+  .list .risk:empty, .list .pulls:empty { display: none; }
   .body { padding-left: 4px; }
   .matrix th:first-child { min-width: 110px; max-width: 40vw; }
 }

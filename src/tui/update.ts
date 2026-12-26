@@ -35,6 +35,8 @@ export function startUpdates(
   const jobs = goals.flatMap((goal) => runs.flatMap((run) => jobsOf(run, goal, settings[goal])))
   const queue = jobs.filter((job) => !job.skipped)
   const outcomes = new Map<string, { outcome: FixOutcome; took: number | undefined }>()
+  /** Shared by the goals: a project that cannot be updated for one fails at once for the other. */
+  const blocked = new Map<string, string>()
   let now: FixProgress | null = null
   let goal = goals[0]!
   let since = 0
@@ -51,7 +53,7 @@ export function startUpdates(
         const tasks = queue.filter((job) => job.goal === goal).map((job) => ({ project: job.run.project, package: job.package }))
         if (!tasks.length) continue
         await app.host.fixProjects(tasks, {
-          goal, skipBreaking: settings[goal].skipBreaking, signal, note: notes[goal],
+          goal, skipBreaking: settings[goal].skipBreaking, signal, note: notes[goal], blocked,
           onProgress(progress) {
             if (now?.project.name !== progress.project.name || now.package !== progress.package) since = Date.now()
             publishing = progress.step === 'publish' || (progress.step === 'cleanup' && publishing)

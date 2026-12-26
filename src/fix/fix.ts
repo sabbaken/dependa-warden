@@ -3,7 +3,7 @@ import { posix } from 'node:path'
 import { audit as auditProject } from '../audit.ts'
 import { detect } from '../detect.ts'
 import { HOME, type Project } from '../store.ts'
-import { openAgent } from './agent.ts'
+import { AgentBlocked, openAgent } from './agent.ts'
 import { checkLabel, openPackages, selectChecks, type CheckRun } from './checks.ts'
 import { breakingSteps, compare, compareUpgrade, findReviewFirst, isSkipped, readInstalled, remainingOf, type Snapshot } from './compare.ts'
 import { cleanEnv, MINUTE, openLog, run, type Log } from './process.ts'
@@ -29,6 +29,8 @@ export interface FixOptions {
   note?: string
   /** Results of the checks before the change, by project and commit, so that several pull requests of a project need them only once. */
   baselines?: Map<string, Baseline>
+  /** Projects in which nothing can be done in this run, with the error, so that their other pull requests fail at once. */
+  blocked?: Map<string, string>
 }
 interface Baseline { runs: CheckRun[]; /** Files that the checks changed. */ generated: string[] }
 
@@ -39,7 +41,7 @@ type Report = (step: Step, detail: string, round?: number) => void
  *  Rejects only when aborted, with the reason of the signal or with an error if the worktree could not be removed.
  *  Wait for that before leaving the program, or the worktree stays behind. */
 export async function fixProject(project: Project, {
-  goal = 'safe', package: only = null, skipBreaking = false, onProgress = () => {}, signal, note = '', baselines = new Map(),
+  goal = 'safe', package: only = null, skipBreaking = false, onProgress = () => {}, signal, note = '', baselines = new Map(), blocked = new Map(),
 }: FixOptions = {}): Promise<FixOutcome> {
   const scope: Scope = { goal, package: only, skipBreaking }
   signal?.throwIfAborted()
@@ -64,7 +66,7 @@ export async function fixProject(project: Project, {
     report('preflight', 'Checking git, GitHub and Claude')
     log = await openLog(project.name)
     repo = await openRepo(project, scope, log, signal)
-    ending = await work(project, scope, repo, log, report, note.trim(), baselines, signal)
+    ending = await work(project, scope, repo, log, report, note.trim(), baselines, blocked, signal)
     await cleanup()
   } catch (error) {
     // A push that began before the stop may have left a branch on GitHub, so its failure is an outcome to report.
@@ -89,9 +91,12 @@ export async function fixProject(project: Project, {
 }
 
 async function work(
-  project: Project, scope: Scope, repo: Repo, log: Log, report: Report, note: string, baselines: Map<string, Baseline>, signal?: AbortSignal,
+  project: Project, scope: Scope, repo: Repo, log: Log, report: Report, note: string, baselines: Map<string, Baseline>,
+  blocked: Map<string, string>, signal?: AbortSignal,
 ): Promise<Ending> {
   const { goal, package: only, skipBreaking } = scope
+  const known = blocked.get(project.path)
+  if (known) throw new Error(known)
   const target = await repo.preflight()
   if (target.existing) return { status: 'existing', url: target.existing }
   await checkClaude(project, log, signal)
@@ -125,6 +130,13 @@ async function work(
   const roots = (await detect(dir)).roots.filter((r) => audited.has(r.path))
     .map(({ path, pm, manifests }) => ({ path, pm, manifest: manifests.get('.') ?? {} }))
   const packages = await openPackages(dir, roots, log, signal)
+  // Without the registry the agent would only wait for timeouts, so find out before the slow steps.
+  report('install', 'Checking access to the npm registry')
+  const problem = await packages.registryProblem()
+  if (problem) {
+    blocked.set(project.path, problem)
+    throw new Error(problem)
+  }
   const broken = await packages.install((detail) => report('install', detail))
   if (broken) throw new Error(broken)
 
@@ -166,6 +178,7 @@ async function work(
     try {
       summary = await agent.work(prompt, (detail) => report('agent', detail, round))
     } catch (error) {
+      if (error instanceof AgentBlocked) blocked.set(project.path, error.message)
       // An earlier round may have been verified, and its work is still staged.
       if (signal?.aborted || !verified || verified.install || !measure(verified.after).improved) throw error
       log.write(`\nround ${round} failed, using the round before: ${(error as Error).message}\n`)
@@ -254,11 +267,12 @@ export async function fixProjects(
 ): Promise<FixOutcome[]> {
   const outcomes: FixOutcome[] = []
   const baselines = new Map<string, Baseline>()
+  const { blocked = new Map<string, string>() } = options
   const included = new Map<string, { url: string; by: string }>()
   for (const { project, package: only } of tasks) {
     const other = only && included.get(`${project.path} ${only}`)
     const outcome: FixOutcome = other ? { project, goal: options.goal ?? 'safe', package: only, log: null, leftover: null, status: 'included', ...other }
-      : await fixProject(project, { ...options, package: only, baselines })
+      : await fixProject(project, { ...options, package: only, baselines, blocked })
     if (only && outcome.status === 'opened') {
       const { upgrade, fixed, remaining } = outcome.report
       const unfinished = new Set((upgrade?.behind ?? remaining).map((p) => p.name))

@@ -14,10 +14,14 @@ const SCHEMA = {
     codeChanges: listOf({ file: text, change: text, reason: text }),
     reviewerNotes: { type: 'array', items: text },
     notDone: listOf({ package: text, reason: text }),
+    blocked: text,
   },
-  required: ['codeChanges', 'reviewerNotes', 'notDone'],
+  required: ['codeChanges', 'reviewerNotes', 'notDone', 'blocked'],
   additionalProperties: false,
 }
+
+/** The agent gave up on the whole project, because something outside its task is broken. */
+export class AgentBlocked extends Error {}
 
 export interface AgentOptions {
   /** The project's folder in the worktree. */
@@ -145,6 +149,8 @@ export function openAgent(options: AgentOptions) {
         const why = result?.result || result?.subtype || lastLines(output.split('\n').filter((l) => !l.startsWith('{')).join('\n')) || `exit code ${code}`
         throw new Error(`Claude Code stopped: ${why}`)
       }
+      const { blocked } = (result.structured_output ?? {}) as { blocked?: unknown }
+      if (typeof blocked === 'string' && blocked.trim()) throw new AgentBlocked(`Claude Code could not go on: ${blocked.trim().slice(0, 1000)}`)
       return readSummary(result.structured_output)
     },
   }

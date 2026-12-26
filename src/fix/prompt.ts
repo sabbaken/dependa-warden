@@ -92,6 +92,8 @@ Not allowed:
 ${userNote(goal, note)}
 Your environment: package managers are ${[...commands].map(([root, cmd]) => `\`${cmd.join(' ')}\` in ${root === '.' ? 'the project folder' : root}`).join(', ')}. Commands can write only inside this folder and reach only the npm registry. If an install script fails because of that, install with --ignore-scripts; everything is installed again later without these limits. Shell loops, variables and other programs are refused, so use the file tools and plain commands; do not try to get around a refusal. Leave no temporary files behind.
 
+Stop early if you cannot do the work at all because something outside the task is broken: for example no network, a registry that does not answer or refuses access, a package manager that crashes or hangs, a full disk, or a needed command that is refused. Try once more if it may be a passing error, with a timeout of at most one minute, but do not look for workarounds and do not go through the other packages one by one. Then answer at once and say in "blocked" what failed, with the exact error, and what the user can do about it. The program then gives up on this project for this run. A problem with single packages, a breaking change or a failing check is no reason to stop: that belongs in notDone.
+
 After you finish, the program installs with a frozen lockfile, runs the project's checks with their original commands, and audits again. You may run quick checks yourself, but skip e2e tests and anything that needs a server or a browser.
 
 ${UNTRUSTED}
@@ -100,7 +102,7 @@ ${task.packages}
 Checks before the change:
 ${checks.length ? data('checks', checks.join('\n')) : 'The project has no check scripts, so be especially careful with breaking changes.'}
 
-Answer with the structured summary, in English. It goes into the pull request, so write no local paths and no values of environment variables. codeChanges: changes in the project's own files because of an update (not package.json version numbers or lockfiles). reviewerNotes: what a reviewer should know or test by hand; empty if nothing. notDone: ${task.notDone}. Use the exact names; the program does not ask you again about a package that has a reason here.`
+Answer with the structured summary, in English. It goes into the pull request, so write no local paths and no values of environment variables. codeChanges: changes in the project's own files because of an update (not package.json version numbers or lockfiles). reviewerNotes: what a reviewer should know or test by hand; empty if nothing. notDone: ${task.notDone}. blocked: an empty string, or why the whole work cannot go on. In notDone use the exact names; the program does not ask you again about a package that has a reason here.`
 }
 
 export function nextPrompt(goal: Goal, problems: { install: string | null; regressions: CheckRun[]; remaining: RemainingPackage[]; behind: BehindPackage[] }, note = ''): string {

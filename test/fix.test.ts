@@ -46,7 +46,12 @@ const setting = (file, fallback) => existsSync(join(state, file)) ? readFileSync
 if (name === 'npm') {
   if (args[0] === '--version') console.log('11.0.0')
   else if (args[0] === 'config') console.log(state)
-  else if (args[0] === 'ci') process.exit(Number(setting('ci', '0')))
+  else if (args[0] === 'view') {
+    const fails = Number(setting('registry-fails', '0'))
+    writeFileSync(join(state, 'registry-fails'), String(Math.max(0, fails - 1)))
+    if (fails) { console.error('invalid peer certificate'); process.exit(1) }
+    console.log('7.0.0')
+  } else if (args[0] === 'ci') process.exit(Number(setting('ci', '0')))
   else if (args[0] === 'run') process.exit(spawnSync('sh', ['-c', JSON.parse(readFileSync('package.json')).scripts[args[1]]], { stdio: 'inherit' }).status)
 } else if (name === 'gh') {
   if (args[0] === 'repo') console.log('{"viewerPermission":"ADMIN","isArchived":false}')
@@ -336,6 +341,45 @@ describe('fixing a project', { concurrency: 6 }, () => {
     assert.ok(!existsSync(join(worktree, 'node_modules')))
     assert.deepEqual(good.branches(), [])
     git(good.project.path, 'worktree', 'remove', '--force', worktree)
+  })
+
+  test('without the registry it fails before the install, once for all packages', async () => {
+    const { project, set, called, worktrees, assertUntouched } = makeProject()
+    set('registry-fails', '2')
+    const outcomes = await fixProjects([{ project, package: 'lodash' }, { project, package: 'other' }])
+    for (const outcome of outcomes) assert.ok(outcome.status === 'failed' && /cannot reach the npm registry: .*certificate/.test(outcome.error), JSON.stringify(outcome))
+    assert.deepEqual([called('npm', 'ci'), called('claude', '-p'), worktrees()], [[], [], []])
+    assert.equal(called('npm', 'view').length, process.platform === 'darwin' ? 2 : 1)
+    assertUntouched()
+  })
+
+  test('a package manager that fails only in the sandbox is named', { skip: process.platform !== 'darwin' }, async () => {
+    const { project, set, called } = makeProject()
+    set('registry-fails', '1')
+    const outcome = await fixProject(project)
+    assert.ok(outcome.status === 'failed' && /^npm 11\.0\.0 cannot reach .* inside the sandbox.*Update npm/.test(outcome.error), JSON.stringify(outcome))
+    assert.deepEqual([called('npm', 'ci'), called('claude', '-p')], [[], []])
+  })
+
+  test('an agent that says it is blocked ends the work on the project, also for its other packages and goals', async () => {
+    const { project, called, branches, worktrees, assertUntouched } = makeProject({}, `() => ({ blocked: 'no network: ENOTFOUND' })`)
+    const next = makeProject({}, '() => { bump(); adapt(); return {} }')
+    const blocked = new Map<string, string>()
+    const outcomes = await fixProjects([{ project, package: 'lodash' }, { project, package: 'other' }, ...all(next.project)], { blocked })
+    outcomes.push(...await fixProjects(all(project), { goal: 'latest', blocked }))
+    for (const i of [0, 1, 3]) {
+      const outcome = outcomes[i]!
+      assert.ok(outcome.status === 'failed' && outcome.error === 'Claude Code could not go on: no network: ENOTFOUND', JSON.stringify(outcome))
+    }
+    opened(outcomes[2]!)
+    assert.equal(called('claude', '-p').length, 1)
+    assert.deepEqual([branches(), worktrees()], [[], []])
+    assertUntouched()
+  })
+
+  test('verified work survives a later round that is blocked', async () => {
+    const { project } = makeProject({}, `() => { bump(); return {} }, () => ({ blocked: 'no network' })`)
+    assert.equal(opened(await fixProject(project)).draft, true)
   })
 
   test('a failed install stops before the agent; a pull request that cannot open is reported', async () => {

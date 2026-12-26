@@ -239,6 +239,8 @@ function few(values, max = 3) {
 /** @param {{ dev: boolean }} x */
 const typeOf = (x) => (x.dev ? 'dev' : 'production')
 const breaking = () => h('span', { class: 'tag breaking', title: 'The new version may contain breaking changes' }, 'may break')
+/** Its own column, empty without a risk, so the badges line up. @param {boolean} risky */
+const riskCell = (risky) => h('span', { class: 'risk' }, risky && breaking())
 /** @param {Vulnerability} v */
 const fixText = (v) => (v.fix ? h('span', {}, h('code', {}, v.fix), v.fixIsBreaking && ' ', v.fixIsBreaking && breaking()) : 'no fix yet')
 
@@ -317,14 +319,15 @@ function vulnerabilityRow(group, across) {
   const items = group.entries.map((e) => e.item)
   const severity = SEVERITIES.find((s) => items.some((v) => v.severity === s)) ?? 'info'
   const versions = unique(items.map((v) => v.version))
-  const fixes = unique(items.map((v) => v.fix)).map((fix) => ({ fix, risky: items.some((v) => v.fix === fix && v.fixIsBreaking) }))
+  const fixes = unique(items.map((v) => v.fix))
   return disclosure(
     [
       h('span', {}, tag(severity)),
       h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(versions))),
-      h('span', { class: 'change' }, fixes.some((f) => f.fix) && labelled('arrow', 'Fix:'),
-        ...fixes.slice(0, 2).flatMap(({ fix, risky }, i) => [i > 0 && ', ', fix ? h('code', {}, fix) : 'no fix yet', risky && ' ', risky && breaking()]),
+      h('span', { class: 'change' }, fixes.some(Boolean) && labelled('arrow', 'Fix:'),
+        ...fixes.slice(0, 2).flatMap((fix, i) => [i > 0 && ', ', fix ? h('code', {}, fix) : 'no fix yet']),
         fixes.length > 2 && ` and ${fixes.length - 2} more`),
+      riskCell(items.some((v) => v.fixIsBreaking)),
       pullsCell(group.entries, fixedTo, 'Fixed'),
       projectsCell(group, across),
     ],
@@ -382,7 +385,8 @@ function outdatedRow(group, across) {
     [
       h('span', {}, bump ? tag(bump) : tag('deprecated')),
       h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(items.map((o) => o.current))), bump && deprecated && tag('deprecated')),
-      h('span', { class: 'change' }, labelled('arrow', 'Latest:'), h('code', {}, few(items.map((o) => o.latest))), items.some(isRisky) && ' ', items.some(isRisky) && breaking()),
+      h('span', { class: 'change' }, labelled('arrow', 'Latest:'), h('code', {}, few(items.map((o) => o.latest)))),
+      riskCell(items.some(isRisky)),
       pullsCell(group.entries.filter((e) => isOutdated(e.item)), upgradedTo, 'Upgraded'),
       projectsCell(group, across),
     ],
