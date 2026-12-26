@@ -55,7 +55,7 @@ export async function removeProjects(names: string[]) {
   await saveProjects((await loadProjects()).filter((p) => !names.includes(p.name)))
 }
 
-const stamp = (date: string) => date.replace(/[:.]/g, '-')
+export const stamp = (date: string) => date.replace(/[:.]/g, '-')
 
 /** Writes a Markdown report for agents, and JSON for tools. Returns the Markdown path. */
 export async function saveReport(result: AuditResult): Promise<string> {
@@ -66,6 +66,8 @@ export async function saveReport(result: AuditResult): Promise<string> {
   await writeFile(`${base}.md`, renderReport(result))
   return `${base}.md`
 }
+
+export const reportDir = (name: string) => join(HOME, 'reports', name)
 
 async function latestFile(name: string, ...endings: string[]): Promise<string | null> {
   const dir = join(HOME, 'reports', name)

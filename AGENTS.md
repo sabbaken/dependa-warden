@@ -11,10 +11,14 @@ CLI that audits dependencies across several local Node.js / JavaScript / TypeScr
 - Names, paths and errors are untrusted text: put them on the screen only as spans, which `text.ts` cleans and measures.
 - User data (project list, reports) lives in `~/.upgrader`. Set `UPGRADER_HOME` to a temporary folder when testing by hand.
 
-Decided for the next stages (fix security, upgrade):
-- Work in a git worktree on a new branch, never in the user's own checkout.
-- The result is a pull request with a clear description. The CLI pushes only its own new branch and opens the pull request; it never merges. The agent itself does not commit, push or call GitHub.
-- An audit is a required first step for any change.
-- Run the project's checks before and after the change. The CLI runs them, not the agent.
-- E2e tests run one project at a time; no port remapping or containers.
+Updating vulnerable dependencies (`src/fix/`, entry `fixProject` in `fix.ts`; not in the interface yet):
+- It audits first, and works in a git worktree under `UPGRADER_HOME/worktrees` on a new branch from the remote default branch, never in the user's own checkout.
+- The result is a pull request, a draft if a check that passed before now fails or cannot run. The CLI pushes only its own new branch; it never merges.
+- Claude Code changes the files. It does not commit, push or call GitHub: its permissions and the sandbox settings in `agent.ts` prevent that, never loosen them to `bypassPermissions`.
+- Trust the audits, installs and checks that the CLI runs before and after, not what the agent says. Checks run with their original commands even if the script was changed.
+- Everything in the pull request text is untrusted and public: build it with `text.ts`, which escapes it and removes local paths and secrets.
+- Programs run through `process.ts`: no shell with inserted values, no prompts, and an abort or timeout stops the whole process tree.
+- Projects run one at a time, because e2e tests use fixed ports; no port remapping or containers.
+
+Decided for the next stages (general upgrades):
 - Do not copy `.env` files into the worktree unless the user listed them for that project.
