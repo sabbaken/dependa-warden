@@ -11,7 +11,7 @@
   },
   "scripts": {
     "start": "node src/cli.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/page",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {

@@ -1,0 +1,41 @@
+import { audit, type AuditResult } from './audit.ts'
+import { renderPage } from './html.ts'
+import { savePage, saveReport, type Project } from './store.ts'
+
+export type ProjectRun =
+  | { project: Project; ok: true; result: AuditResult; /** Path of the Markdown report. */ report: string }
+  | { project: Project; ok: false; error: string }
+
+export interface AuditRun {
+  date: string
+  /** In the order the projects were given. */
+  projects: ProjectRun[]
+  /** Path of the HTML page for all projects; null if it could not be written, see pageError. */
+  page: string | null
+  pageError?: string
+}
+
+/** Audits the projects, saves all reports and prints nothing. `onProgress` is called as each project finishes. */
+export async function runAudit(
+  projects: Project[], onProgress: (run: ProjectRun) => void = () => {}, auditProject = audit,
+): Promise<AuditRun> {
+  const date = new Date().toISOString()
+  const runs = await Promise.all(
+    projects.map(async (project) => {
+      let run: ProjectRun
+      try {
+        const result = await auditProject(project)
+        run = { project, ok: true, result, report: await saveReport(result) }
+      } catch (error) {
+        run = { project, ok: false, error: (error as Error).message }
+      }
+      onProgress(run)
+      return run
+    }),
+  )
+  try {
+    return { date, projects: runs, page: await savePage(date, await renderPage(date, runs)) }
+  } catch (error) {
+    return { date, projects: runs, page: null, pageError: (error as Error).message }
+  }
+}

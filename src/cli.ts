@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { styleText } from 'node:util'
+import { parseArgs, styleText } from 'node:util'
 import * as p from '@clack/prompts'
-import { audit } from './audit.ts'
 import { detect } from './detect.ts'
+import { openFile } from './open.ts'
 import { summarize } from './report.ts'
-import { addProject, latestReport, loadProjects, removeProjects, saveReport, type Project } from './store.ts'
+import { runAudit, type ProjectRun } from './run.ts'
+import { addProject, latestPage, latestReport, loadProjects, removeProjects, type Project } from './store.ts'
 
 const HELP = `upgrader: audit dependencies across your Node.js projects
 
@@ -16,7 +17,11 @@ const HELP = `upgrader: audit dependencies across your Node.js projects
   upgrader list                 show projects
   upgrader audit <name...>      audit some projects
   upgrader audit --all          audit every project
-  upgrader report <name>        print the latest report
+  upgrader report               open the latest HTML report in the browser
+  upgrader report <name>        print a project's latest Markdown report
+
+An audit writes one HTML page for all its projects and opens it in the browser;
+--no-open only prints its path.
 `
 
 const short = (path: string) => path.replace(homedir(), '~')
@@ -39,29 +44,32 @@ function fail(message: string) {
   process.exitCode = 1
 }
 
-async function runAudits(projects: Project[]) {
-  console.log(`Auditing ${projects.length} project(s)...`)
-  await Promise.all(
-    projects.map(async (project) => {
-      try {
-        const result = await audit(project)
-        const file = await saveReport(result)
-        const { vulnerabilities, outdated } = summarize(result)
-        const warnings = new Set(result.warnings).size
-        console.log(
-          [
-            `\n${styleText('bold', project.name)}`,
-            `  vulnerable: ${styleText(result.vulnerabilities.length ? 'red' : 'green', vulnerabilities)}`,
-            `  outdated:   ${outdated}`,
-            ...(warnings ? [styleText('yellow', `  ${warnings} warning(s): audit is incomplete, see the report`)] : []),
-            `  report:     ${short(file)}`,
-          ].join('\n'),
-        )
-      } catch (error) {
-        fail(`\n${project.name}\n  audit failed: ${(error as Error).message}`)
-      }
-    }),
+function printRun(run: ProjectRun) {
+  const { name } = run.project
+  if (!run.ok) return fail(`\n${name}\n  audit failed: ${run.error}`)
+  const { vulnerabilities, outdated } = summarize(run.result)
+  const warnings = new Set(run.result.warnings).size
+  console.log(
+    [
+      `\n${styleText('bold', name)}`,
+      `  vulnerable: ${styleText(run.result.vulnerabilities.length ? 'red' : warnings ? 'yellow' : 'green', vulnerabilities)}`,
+      `  outdated:   ${outdated}`,
+      ...(warnings ? [styleText('yellow', `  ${warnings} warning(s): audit is incomplete, see the report`)] : []),
+      `  report:     ${short(run.report)}`,
+    ].join('\n'),
   )
+}
+
+async function runAudits(projects: Project[], open: boolean) {
+  console.log(`Auditing ${projects.length} project(s)...`)
+  const { page, pageError } = await runAudit(projects, printRun)
+  if (!page) return fail(`\nHTML report not written: ${pageError}`)
+  await showPage(page, open)
+}
+
+async function showPage(page: string, open: boolean) {
+  console.log(`\nHTML report: ${short(page)}`)
+  if (open && !(await openFile(page))) console.log('Could not open the browser; open the file yourself.')
 }
 
 async function pick(names: string[]): Promise<Project[]> {
@@ -108,7 +116,7 @@ async function interactive() {
     }),
   )
   if (action === 'remove') return removeProjects(names)
-  return runAudits(await pick(names))
+  return runAudits(await pick(names), true)
 }
 
 async function main([command, ...args]: string[]) {
@@ -127,13 +135,20 @@ async function main([command, ...args]: string[]) {
       for (const x of await loadProjects()) console.log(`${x.name}  ${short(x.path)}`)
       return
     case 'audit': {
-      const projects = args.includes('--all') ? await loadProjects() : await pick(args)
-      if (!projects.length) throw new Error('usage: upgrader audit <name...> | --all')
-      return runAudits(projects)
+      const { values, positionals } = parseArgs({
+        args, allowPositionals: true, options: { all: { type: 'boolean' }, 'no-open': { type: 'boolean' } },
+      })
+      const projects = values.all ? await loadProjects() : await pick([...new Set(positionals)])
+      if (!projects.length) throw new Error('usage: upgrader audit <name...> | --all [--no-open]')
+      return runAudits(projects, process.stdout.isTTY && !values['no-open'])
     }
     case 'report': {
       const [project] = await pick(args.slice(0, 1))
-      if (!project) throw new Error('usage: upgrader report <name>')
+      if (!project) {
+        const page = await latestPage()
+        if (!page) throw new Error('no HTML reports yet; run "upgrader audit"')
+        return showPage(page, true)
+      }
       const file = await latestReport(project.name)
       if (!file) throw new Error(`no reports for ${project.name} yet`)
       return console.log(await readFile(file, 'utf8'))

@@ -1,5 +1,6 @@
 import { posix } from 'node:path'
 import { SEVERITIES, type AuditResult, type Bump, type Outdated } from './audit.ts'
+import type { ProjectRun } from './run.ts'
 
 const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ')
 const table = (head: string[], rows: string[][]) =>
@@ -17,6 +18,15 @@ export function summarize(result: AuditResult) {
     vulnerabilities: list(countBy(result.vulnerabilities.map((v) => v.severity), SEVERITIES)),
     outdated: list(countBy(result.outdated.filter((o) => o.latest !== o.current).map((o) => o.bump), BUMPS)),
   }
+}
+
+export type Status = 'failed' | 'incomplete' | 'vulnerable' | 'outdated' | 'clean'
+
+/** The worst thing to know about a project. "clean" needs a complete audit with nothing found. */
+export function projectStatus(run: ProjectRun): Status {
+  if (!run.ok) return 'failed'
+  const { warnings, vulnerabilities, outdated } = run.result
+  return warnings.length ? 'incomplete' : vulnerabilities.length ? 'vulnerable' : outdated.length ? 'outdated' : 'clean'
 }
 
 export function renderReport(result: AuditResult): string {

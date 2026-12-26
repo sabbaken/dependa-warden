@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import type { AuditResult } from '../src/audit.ts'
+import type { PageData } from '../src/html.ts'
+import type { Project } from '../src/store.ts'
+
+const home = await mkdtemp(join(tmpdir(), 'upgrader-'))
+process.env.UPGRADER_HOME = home
+after(() => rm(home, { recursive: true }))
+// Loaded only now, because the store reads UPGRADER_HOME on import.
+const { embedJson, renderPage } = await import('../src/html.ts')
+const { projectStatus } = await import('../src/report.ts')
+const { runAudit } = await import('../src/run.ts')
+const { latestPage } = await import('../src/store.ts')
+
+const project = (name: string): Project => ({ name, path: `/projects/${name}` })
+const result = (name: string, extra: Partial<AuditResult> = {}): AuditResult => ({
+  project: project(name), date: '2026-01-02T03:04:05.678Z', roots: [], vulnerabilities: [], outdated: [], warnings: [], ...extra,
+})
+const readData = (html: string) =>
+  JSON.parse(html.match(/<script type="application\/json" id="data">(.*?)<\/script>/s)![1]!) as PageData
+
+test('embedded data cannot leave its script element', async () => {
+  const hostile = '</script><script>alert(1)</script><!-- <script>'
+  assert.ok(!embedJson({ hostile }).includes('<'))
+  const html = await renderPage('2026-01-02T03:04:05.678Z', [
+    { project: project(hostile), ok: true, result: result(hostile, { warnings: [hostile] }), report: hostile },
+    { project: project('b'), ok: false, error: hostile },
+  ])
+  assert.equal(html.match(/<script/g)?.length, 2)
+  assert.equal(html.match(/<\/script/g)?.length, 2)
+  assert.ok(!html.includes('alert(1)</script>'))
+  const [a, b] = readData(html).projects
+  assert.equal(a?.project.name, hostile)
+  assert.equal(!b?.ok && b?.error, hostile)
+})
+
+test('failed and incomplete projects are never clean', () => {
+  const run = (extra: Partial<AuditResult> = {}) => ({ project: project('a'), ok: true as const, result: result('a', extra), report: '' })
+  assert.equal(projectStatus(run()), 'clean')
+  assert.equal(projectStatus(run({ warnings: ['x: not checked'] })), 'incomplete')
+  assert.equal(projectStatus({ project: project('a'), ok: false, error: 'no lockfile' }), 'failed')
+})
+
+test('one failure, in the audit or in saving, does not lose the other projects', async () => {
+  await mkdir(join(home, 'reports'), { recursive: true })
+  await writeFile(join(home, 'reports', 'unwritable'), 'a file where the project folder should be')
+  const seen: string[] = []
+  const run = await runAudit([project('good'), project('broken'), project('unwritable')], (r) => seen.push(r.project.name), async ({ name }) => {
+    if (name === 'broken') throw new Error('no lockfile')
+    return result(name)
+  })
+  assert.deepEqual(run.projects.map((r) => r.ok), [true, false, false])
+  assert.deepEqual(seen.sort(), ['broken', 'good', 'unwritable'])
+  assert.ok(run.projects[0]!.ok && (await readFile(run.projects[0]!.report, 'utf8')).startsWith('# Audit: good'))
+  assert.equal(await latestPage(), run.page)
+  assert.deepEqual(readData(await readFile(run.page!, 'utf8')).projects.map((p) => p.status), ['clean', 'failed', 'failed'])
+})
+
+test('a page is written even when every project failed', async () => {
+  const run = await runAudit([project('a')], undefined, async () => { throw new Error('offline') })
+  assert.deepEqual(readData(await readFile(run.page!, 'utf8')).projects.map((p) => p.status), ['failed'])
+})

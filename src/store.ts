@@ -48,11 +48,13 @@ export async function removeProjects(names: string[]) {
   await saveProjects((await loadProjects()).filter((p) => !names.includes(p.name)))
 }
 
-/** Writes a Markdown report for people and agents, and JSON for tools. Returns the Markdown path. */
+const stamp = (date: string) => date.replace(/[:.]/g, '-')
+
+/** Writes a Markdown report for agents, and JSON for tools. Returns the Markdown path. */
 export async function saveReport(result: AuditResult): Promise<string> {
   const dir = join(HOME, 'reports', result.project.name)
   await mkdir(dir, { recursive: true })
-  const base = join(dir, `${result.date.replace(/[:.]/g, '-')}-audit`)
+  const base = join(dir, `${stamp(result.date)}-audit`)
   await writeFile(`${base}.json`, `${JSON.stringify(result, null, 2)}\n`)
   await writeFile(`${base}.md`, renderReport(result))
   return `${base}.md`
@@ -62,5 +64,20 @@ export async function latestReport(name: string): Promise<string | null> {
   const dir = join(HOME, 'reports', name)
   const files = await readdir(dir).catch(() => [])
   const last = files.filter((f) => f.endsWith('-audit.md')).sort().at(-1)
+  return last ? join(dir, last) : null
+}
+
+/** Writes the HTML page of a whole run beside the project folders. Returns its path. */
+export async function savePage(date: string, html: string): Promise<string> {
+  const file = join(HOME, 'reports', `${stamp(date)}-audit.html`)
+  await mkdir(join(HOME, 'reports'), { recursive: true })
+  await writeFile(file, html)
+  return file
+}
+
+export async function latestPage(): Promise<string | null> {
+  const dir = join(HOME, 'reports')
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+  const last = entries.filter((e) => e.isFile() && /^\d{4}-.*-audit\.html$/.test(e.name)).map((e) => e.name).sort().at(-1)
   return last ? join(dir, last) : null
 }
