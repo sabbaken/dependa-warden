@@ -1,5 +1,6 @@
-import { audit, type AuditResult } from './audit.ts'
-import { renderPage } from './html.ts'
+import type { AuditResult } from './audit.ts'
+import { renderPage, type Outcomes } from './html.ts'
+import { auditLatest } from './latest.ts'
 import { savePage, saveFailure, saveReport, type Project } from './store.ts'
 
 export type ProjectRun =
@@ -15,17 +16,17 @@ export interface AuditRun {
   pageError?: string
 }
 
-/** Audits the projects, saves all reports and prints nothing. `onProgress` is called as each project finishes.
- *  Aborting rejects the run: nothing more is reported or saved, though requests already sent finish on their own. */
+/** Audits the newest default branch of the projects, saves all reports and prints nothing. `onProgress` is called as each project finishes.
+ *  Aborting rejects the run: git is stopped and nothing more is reported or saved, though registry requests already sent finish on their own. */
 export async function runAudit(
-  projects: Project[], onProgress: (run: ProjectRun) => void = () => {}, auditProject = audit, signal?: AbortSignal,
+  projects: Project[], onProgress: (run: ProjectRun) => void = () => {}, auditProject = auditLatest, signal?: AbortSignal,
 ): Promise<AuditRun> {
   const date = new Date().toISOString()
   const runs = await Promise.all(
     projects.map(async (project) => {
       let run: ProjectRun
       try {
-        const result = await auditProject(project)
+        const result = await auditProject(project, signal)
         signal?.throwIfAborted()
         run = { project, ok: true, result, report: await saveReport(result) }
       } catch (error) {
@@ -45,4 +46,9 @@ export async function runAudit(
   } catch (error) {
     return { date, projects: runs, page: null, pageError: (error as Error).message }
   }
+}
+
+/** Writes the page of the run again, with what the update has done so far. */
+export async function updatePage({ date, projects }: AuditRun, outcomes: Outcomes): Promise<string> {
+  return savePage(date, await renderPage(date, projects, outcomes))
 }

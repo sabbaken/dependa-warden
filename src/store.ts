@@ -97,11 +97,12 @@ export async function lastFailure({ name, path }: Project): Promise<Failure | nu
   return failure.project.path === path ? failure : null
 }
 
-/** Writes the HTML page of a whole run beside the project folders. Returns its path. */
+/** Writes the HTML page of a whole run beside the project folders, over an earlier page of the same run. Returns its path. */
 export async function savePage(date: string, html: string): Promise<string> {
   const file = join(HOME, 'reports', `${stamp(date)}-audit.html`)
   await mkdir(join(HOME, 'reports'), { recursive: true })
-  await writeFile(file, html)
+  await writeFile(`${file}.tmp`, html)
+  await rename(`${file}.tmp`, file)
   return file
 }
 

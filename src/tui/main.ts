@@ -1,6 +1,6 @@
 import { fixProjects } from '../fix/fix.ts'
 import { openFile } from '../open.ts'
-import { runAudit } from '../run.ts'
+import { runAudit, updatePage } from '../run.ts'
 import { App } from './app.ts'
 import { openTerminal } from './terminal.ts'
 
@@ -13,7 +13,7 @@ export function startTui() {
     void app.leave(code)
   })
   const app = new App({
-    size: terminal.size, draw: terminal.draw, runAudit, fixProjects, openFile,
+    size: terminal.size, draw: terminal.draw, runAudit, updatePage, fixProjects, openFile,
     quit(code, lines) {
       terminal.close()
       if (lines.length) console.log(lines.join('\n'))

@@ -33,15 +33,21 @@ export interface Detected {
   privateScopes: Set<string>
 }
 
+/** Where the files of a project are read from. Paths are relative to the project. */
+export interface Source { list(): Promise<string[]>; read(file: string): Promise<string> }
+
+/** The files as they are in the folder now. */
+export const folder = (dir: string): Source => ({ list: () => listFiles(dir), read: (file) => readFile(join(dir, file), 'utf8') })
+
 /** Tracked and new files, without anything ignored by git (node_modules, build output). */
 async function listFiles(dir: string): Promise<string[]> {
   if (!existsSync(dir)) throw new Error(`folder not found: ${dir}`) // git would only say "spawn git ENOENT"
   const { stdout } = await exec('git', ['ls-files', '-z', '-co', '--exclude-standard'], { cwd: dir, maxBuffer: 256 * 1024 * 1024 })
-  return [...new Set(stdout.split('\0'))].filter((f) => f && !f.split('/').includes('node_modules') && existsSync(join(dir, f)))
+  return [...new Set(stdout.split('\0'))].filter((f) => f && existsSync(join(dir, f)))
 }
 
-export async function detect(dir: string): Promise<Detected> {
-  const files = await listFiles(dir)
+export async function detect(dir: string, source = folder(dir)): Promise<Detected> {
+  const files = (await source.list()).filter((f) => !f.split('/').includes('node_modules'))
   const warnings: string[] = []
   const byDir = new Map<string, string[]>()
   for (const file of files) {
@@ -53,7 +59,7 @@ export async function detect(dir: string): Promise<Detected> {
   const manifests = new Map<string, Manifest>()
   for (const file of files.filter((f) => posix.basename(f) === 'package.json')) {
     try {
-      manifests.set(posix.dirname(file), JSON.parse(await readFile(join(dir, file), 'utf8')) as Manifest)
+      manifests.set(posix.dirname(file), JSON.parse(await source.read(file)) as Manifest)
     } catch (error) {
       warnings.push(`${file}: cannot be read (${(error as Error).message})`)
     }
@@ -76,7 +82,7 @@ export async function detect(dir: string): Promise<Detected> {
 
   const privateScopes = new Set<string>()
   for (const file of files.filter((f) => posix.basename(f) === '.npmrc')) {
-    for (const match of (await readFile(join(dir, file), 'utf8')).matchAll(/^\s*(@[^:\s]+):registry\s*=\s*(\S+)/gm)) {
+    for (const match of (await source.read(file)).matchAll(/^\s*(@[^:\s]+):registry\s*=\s*(\S+)/gm)) {
       if (!match[2]!.includes('registry.npmjs.org')) privateScopes.add(match[1]!)
     }
   }
@@ -91,8 +97,8 @@ export const describeRoots = (roots: Root[]) =>
 const hasDeps = (m: Manifest) =>
   Object.keys({ ...m.dependencies, ...m.devDependencies, ...m.optionalDependencies }).length > 0
 
-export async function readGraph(dir: string, root: Root): Promise<LockGraph> {
-  const text = await readFile(join(dir, root.path, root.lockfile), 'utf8')
+export async function readGraph(dir: string, root: Root, source = folder(dir)): Promise<LockGraph> {
+  const text = await source.read(posix.join(root.path, root.lockfile))
   const graph = root.pm === 'pnpm' ? parsePnpmLock(text) : root.pm === 'npm' ? parseNpmLock(text) : parseYarnLock(text, root.manifests)
   const covered = new Set(graph.importers.map((i) => i.path))
   for (const [path, manifest] of root.manifests) {

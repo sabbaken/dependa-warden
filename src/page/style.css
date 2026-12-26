@@ -2,7 +2,7 @@
   --bg: #fff; --soft: #f1f4f9; --line: #d3dae6; --text: #182033; --dim: #566179; --link: #2349a8;
   --critical: #8d0f34; --critical-bg: #f9ccd7; --high: #873605; --high-bg: #fddcc8; --moderate: #644b00; --moderate-bg: #f8e9ae;
   --low: #1f506c; --low-bg: #d7eaf4; --major: #55329a; --major-bg: #e6ddf9; --clean: #17583a; --clean-bg: #d2eedd;
-  --failed: #fff; --failed-bg: #b01238;
+  --failed: #fff; --failed-bg: #b01238; --fixed: #fff; --fixed-bg: #187741;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -40,11 +40,14 @@ noscript { display: block; padding: 24px; }
 .low, .minor, .outdated { background: var(--low-bg); color: var(--low); }
 .major { background: var(--major-bg); color: var(--major); }
 .clean { background: var(--clean-bg); color: var(--clean); }
+.tag.fixed { background: var(--fixed-bg); color: var(--fixed); }
 .tag.failed { background: var(--failed-bg); color: var(--failed); }
 
 .notice { margin: 12px 0; padding: 10px 14px; border-left: 4px solid var(--moderate); background: var(--moderate-bg); overflow-wrap: anywhere; }
 .notice.failed { border-color: var(--failed-bg); background: var(--critical-bg); }
+.notice.done { border-color: var(--fixed-bg); background: var(--clean-bg); }
 .notice p, .notice h2 { margin: 0; }
+.notice .open { margin-top: 8px; font-weight: 600; }
 .notice ul { margin: 4px 0 0; padding-left: 18px; }
 .path { color: var(--dim); overflow-wrap: anywhere; }
 
@@ -64,6 +67,7 @@ td.long { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .matrix td.n a { display: block; margin: -6px -10px; padding: 6px 10px; color: inherit; text-decoration: none; white-space: nowrap; overflow-wrap: normal; }
 .matrix td.n a:hover { text-decoration: underline; }
 .matrix td.n a:focus-visible { outline-offset: -2px; }
+.matrix .pull a { white-space: nowrap; overflow-wrap: normal; }
 .matrix .zero { color: var(--dim); font-weight: 400; }
 .matrix .error { white-space: normal; overflow-wrap: anywhere; background: var(--critical-bg); color: var(--critical); }
 .matrix [colspan='5'], .matrix [colspan='3'] { text-align: center; }

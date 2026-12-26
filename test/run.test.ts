@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import type { AuditResult } from '../src/audit.ts'
+import type { AuditResult, Vulnerability } from '../src/audit.ts'
+import type { FixOutcome, FixReport } from '../src/fix/types.ts'
 import type { PageData } from '../src/html.ts'
 import type { Project } from '../src/store.ts'
 
@@ -11,10 +12,10 @@ const home = await mkdtemp(join(tmpdir(), 'upgrader-'))
 process.env.UPGRADER_HOME = home
 after(() => rm(home, { recursive: true }))
 // Loaded only now, because the store reads UPGRADER_HOME on import.
-const { embedJson, renderPage } = await import('../src/html.ts')
+const { embedJson, pageUpdate, renderPage } = await import('../src/html.ts')
 const { projectStatus } = await import('../src/report.ts')
 const { fetchPackument } = await import('../src/registry.ts')
-const { runAudit } = await import('../src/run.ts')
+const { runAudit, updatePage } = await import('../src/run.ts')
 const { lastFailure, latestPage, latestReport, removeOldReports } = await import('../src/store.ts')
 
 const project = (name: string): Project => ({ name, path: `/projects/${name}` })
@@ -116,4 +117,44 @@ test('only audit reports older than seven days are deleted', async () => {
   assert.deepEqual((await readdir(dir)).sort(), kept.sort())
   const pages = await readdir(join(home, 'reports'))
   assert.ok(pages.includes(`${recent}-audit.html`) && !pages.includes(`${old}-audit.html`))
+})
+
+const advisory = (id: string) => ({ title: id, url: `https://github.com/advisories/${id}`, severity: 'high' as const })
+const vulnerable = (name: string, version: string, ...ids: string[]): Vulnerability =>
+  ({ root: '.', name, version, severity: 'high', advisories: ids.map(advisory), fix: '9.0.0', fixIsBreaking: false, usedBy: [] })
+const opened = (extra: Partial<FixReport>, draft = false): FixOutcome => ({
+  project: project('a'), log: null, leftover: null, status: 'opened', url: 'https://github.com/acme/a/pull/1', draft,
+  report: { fixed: [], remaining: [], alsoChanged: [], checks: [], summary: { codeChanges: [], reviewerNotes: [], notDone: [] }, draftReasons: [], reviewFirst: [], warnings: [], ...extra },
+})
+const fixed = (name: string, from: string, to: string[], ...ids: string[]) =>
+  ({ root: '.', name, from, to, severity: 'high' as const, advisories: ids.map(advisory), direct: true, dev: false })
+
+test('only what the pull request fully fixes is marked as fixed', () => {
+  const run = { project: project('a'), ok: true as const, report: '', result: result('a', { vulnerabilities: [
+    vulnerable('good', '1.0.0', 'g'), vulnerable('gone', '1.0.0', 'r'), vulnerable('other-version', '1.0.0', 'o'),
+    vulnerable('partial', '1.0.0', 'p1', 'p2'), vulnerable('new-problem', '1.0.0', 'n1'), vulnerable('untouched', '1.0.0', 'u'),
+  ] }) }
+  const outcome = opened({
+    fixed: [fixed('good', '1.0.0', ['1.0.1'], 'g'), fixed('gone', '1.0.0', [], 'r'), fixed('other-version', '1.1.0', ['1.2.0'], 'o'),
+      fixed('partial', '1.0.0', ['1.0.1'], 'p1'), fixed('new-problem', '1.0.0', ['2.0.0'], 'n1')],
+    remaining: [{ ...vulnerable('new-problem', '2.0.0', 'n2'), why: '', introduced: true }],
+  })
+  const update = pageUpdate(run, outcome)!
+  assert.deepEqual(update.fixed, [['1.0.1'], [], null, null, null, null])
+  assert.equal(update.state, 'ready')
+  assert.equal(pageUpdate(run, opened({ draftReasons: ['tests fail'] }))!.state, 'draft')
+  assert.equal(pageUpdate(run, opened({}, true))!.state, 'draft')
+  const base = { project: project('a'), log: null, leftover: null }
+  const existing = pageUpdate(run, { ...base, status: 'existing', url: 'https://github.com/acme/a/pull/2' })!
+  assert.ok(existing.url && existing.fixed.every((f) => f === null))
+  assert.match(pageUpdate(run, { ...base, status: 'failed', step: 'agent', error: 'boom', worktree: null, branch: null })!.notes[0]!, /boom/)
+  assert.equal(pageUpdate(run, undefined), null)
+})
+
+test('an update is written into the page of its audit, and the project stays vulnerable until the merge', async () => {
+  const run = await runAudit([project('a')], undefined, async () => result('a', { vulnerabilities: [vulnerable('x', '1.0.0', 'x')] }))
+  assert.equal(await updatePage(run, new Map([['a', opened({ fixed: [fixed('x', '1.0.0', ['1.0.1'], 'x')] })]])), run.page)
+  const [a] = readData(await readFile(run.page!, 'utf8')).projects
+  assert.equal(a!.status, 'vulnerable')
+  assert.deepEqual(a!.update?.fixed, [['1.0.1']])
 })

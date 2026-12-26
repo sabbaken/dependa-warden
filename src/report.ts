@@ -20,6 +20,9 @@ export function summarize(result: AuditResult) {
   }
 }
 
+/** The audited commit in a few words; null if the files of the folder were audited. */
+export const describeSource = ({ source }: AuditResult) => source ? `${source.branch} at ${source.commit.slice(0, 7)}` : null
+
 export type Status = 'failed' | 'incomplete' | 'vulnerable' | 'outdated' | 'clean'
 
 /** The worst thing to know about a project. "clean" needs a complete audit with nothing found. */
@@ -34,6 +37,7 @@ export function renderReport(result: AuditResult): string {
   const out = [
     `# Audit: ${result.project.name}`, '',
     `- Date: ${result.date}`, `- Folder: ${result.project.path}`,
+    ...(result.source ? [`- Audited: latest ${describeSource(result)} from origin, not the files in the folder`] : []),
     `- Vulnerable packages: ${vulnerabilities}`, `- Outdated direct dependencies: ${outdated}`, '',
   ]
   if (result.warnings.length) out.push('## Not fully checked', '', ...[...new Set(result.warnings)].map((w) => `- ${w}`), '')

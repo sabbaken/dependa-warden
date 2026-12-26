@@ -1,7 +1,7 @@
 import type { fixProjects } from '../fix/fix.ts'
 import type { FixOutcome } from '../fix/types.ts'
 import type { openFile } from '../open.ts'
-import type { runAudit } from '../run.ts'
+import type { runAudit, updatePage } from '../run.ts'
 import { HOME, short, type Project } from '../store.ts'
 import type { ActionId } from './actions.ts'
 import type { Key } from './keys.ts'
@@ -28,6 +28,7 @@ export interface Host {
   quit(code: number, lines: string[]): void
   fixProjects: typeof fixProjects
   runAudit: typeof runAudit
+  updatePage: typeof updatePage
   openFile: typeof openFile
 }
 

@@ -24,22 +24,37 @@ export function parseGitHub(url: string): string | null {
   return match ? `${match[1]}/${match[2]}` : null
 }
 
-type GitOptions = { cwd?: string; hooks?: boolean; timeout?: number; signal?: AbortSignal | undefined; input?: string }
+/** The default branch and its newest commit, from "git ls-remote --symref origin HEAD". */
+export function parseHead(output: string): { branch: string; commit: string } | null {
+  const branch = output.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1]
+  const commit = output.match(/^([0-9a-f]{40,64})\tHEAD$/m)?.[1]
+  return branch && commit ? { branch, commit } : null
+}
 
-/** Git and GitHub work for one project. All changes happen in a new worktree on a new branch. */
-export async function openRepo(project: Project, log: Log, signal?: AbortSignal) {
+export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null']
+
+/** An environment in which git and gh fail instead of asking for a password. */
+export async function gitEnv(cwd: string, log: Log, signal?: AbortSignal): Promise<NodeJS.ProcessEnv> {
   const env = cleanEnv({
     GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never',
     GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1',
   })
+  const ssh = env.GIT_SSH_COMMAND || (await run('git', ['config', '--get', 'core.sshCommand'], { cwd, env, timeout: MINUTE, log, signal })).stdout.trim()
+  env.GIT_SSH_COMMAND = `${ssh || 'ssh'} -o BatchMode=yes`
+  return env
+}
+
+type GitOptions = { cwd?: string; hooks?: boolean; timeout?: number; signal?: AbortSignal | undefined; input?: string }
+
+/** Git and GitHub work for one project. All changes happen in a new worktree on a new branch. */
+export async function openRepo(project: Project, log: Log, signal?: AbortSignal) {
+  const env = await gitEnv(project.path, log, signal)
   const git = (args: string[], { cwd = project.path, hooks = false, timeout = 5 * MINUTE, ...rest }: GitOptions = {}) =>
-    must('git', [...(hooks ? [] : ['-c', 'core.hooksPath=/dev/null']), ...args], { cwd, env, timeout, log, signal, ...rest })
+    must('git', [...(hooks ? [] : NO_HOOKS), ...args], { cwd, env, timeout, log, signal, ...rest })
   const gh = (args: string[], options: { input?: string; signal?: AbortSignal | undefined } = {}) =>
     must('gh', args, { cwd: project.path, env, timeout: 2 * MINUTE, log, signal, ...options })
   const config = async (key: string) =>
     (await run('git', ['config', '--get', key], { cwd: project.path, env, timeout: MINUTE, log, signal })).stdout.trim()
-
-  env.GIT_SSH_COMMAND = `${env.GIT_SSH_COMMAND || (await config('core.sshCommand')) || 'ssh'} -o BatchMode=yes`
 
   const name = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
   const branch = BRANCH_PREFIX + name
@@ -82,8 +97,7 @@ export async function openRepo(project: Project, log: Log, signal?: AbortSignal)
         'pr', 'list', '-R', `github.com/${slug}`, '--state', 'open', '--limit', '1000', '--json', 'url,headRefName,isCrossRepository',
       ])) as { url: string; headRefName: string; isCrossRepository: boolean }[]
       const existing = open.find((pr) => pr.headRefName.startsWith(BRANCH_PREFIX) && !pr.isCrossRepository)?.url ?? null
-      const head = await git(['ls-remote', '--symref', 'origin', 'HEAD'])
-      const defaultBranch = head.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1]
+      const defaultBranch = parseHead(await git(['ls-remote', '--symref', 'origin', 'HEAD']))?.branch
       if (!defaultBranch) throw new Error('cannot read the default branch of "origin"')
       return { slug, defaultBranch, prefix: (await git(['rev-parse', '--show-prefix'])).trim(), existing }
     },

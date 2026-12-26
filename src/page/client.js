@@ -41,6 +41,11 @@ function externalLink(url, text) {
   return ok ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : h('span', {}, text)
 }
 
+/** "#12" from the address of a pull request. @param {string} url */
+const pullNumber = (url) => `#${url.match(/\/pull\/(\d+)/)?.[1] ?? '?'}`
+/** @param {Run} run @param {string} [text] */
+const pullLink = ({ update }, text = '') => update?.url && externalLink(update.url, `${text}${pullNumber(update.url)}`)
+
 /** Adds rows in portions, so thousands of them stay fast. @template T @param {HTMLElement} parent @param {T[]} items @param {(item: T) => Node} render */
 function addRows(parent, items, render) {
   let shown = 0
@@ -90,6 +95,9 @@ const failed = data.projects.filter((run) => !run.ok)
 const incomplete = data.projects.filter((run) => run.status === 'incomplete')
 /** @type {Entry<Vulnerability>[]} */
 const allVulnerabilities = audited.flatMap((run) => run.result.vulnerabilities.map((item) => ({ run, item })))
+/** The versions that replace it in the pull request, or null if that does not fix it. @param {Entry<Vulnerability>} entry */
+const fixedTo = ({ run, item }) => (run.ok && run.update?.fixed[run.result.vulnerabilities.indexOf(item)]) || null
+const updated = data.projects.some((run) => run.update)
 /** @type {Entry<Outdated>[]} */
 const allOutdated = audited.flatMap((run) => run.result.outdated.map((item) => ({ run, item })))
 
@@ -138,6 +146,12 @@ const typeOf = (x) => (x.dev ? 'dev' : 'production')
 /** @param {Vulnerability} v */
 const fixText = (v) => (v.fix ? h('span', {}, h('code', {}, v.fix), v.fixIsBreaking && ' may break') : 'no fix yet')
 
+/** @param {Entry<Vulnerability>} entry */
+function fixedCell(entry) {
+  const to = fixedTo(entry)
+  return to ? h('span', {}, tag('fixed', '✓'), ' ', to.length ? h('code', {}, to.join(', ')) : 'removed', ' in ', pullLink(entry.run)) : 'not fixed'
+}
+
 /** One row per package; details are built when opened. @param {Child[]} cells @param {() => Child[]} body */
 function disclosure(cells, body) {
   const details = h('details', {
@@ -152,6 +166,26 @@ function disclosure(cells, body) {
 const projectsCell = (group, across) =>
   across && h('span', { class: 'where' }, few(projectsOf(group).map((r) => r.project.name)))
 
+/** The green tick only if every finding is fixed. @param {Entry<Vulnerability>[]} entries */
+function fixedTag(entries) {
+  const n = entries.filter(fixedTo).length
+  if (!n) return null
+  return n === entries.length ? tag('fixed', '✓ Fixed in pull request') : tag('partly', `${n} of ${entries.length} fixed in pull requests`)
+}
+
+/** @param {Run} run */
+function updateNotice(run) {
+  const { update } = run
+  if (!update) return null
+  const n = update.fixed.filter(Boolean).length
+  const title = { ready: 'Pull request ready for review', draft: 'Pull request opened, NOT READY to merge', existing: 'Earlier pull request is open', none: 'Not updated' }[update.state]
+  return h('div', { class: `notice ${update.state === 'ready' ? 'done' : ''}` },
+    h('h2', {}, title),
+    n > 0 && h('p', {}, tag('fixed', '✓'), ` ${n} of ${count(update.fixed.length, 'vulnerable package version')} fixed. The default branch stays vulnerable until you merge it.`),
+    h('ul', {}, ...update.notes.map((note) => h('li', {}, note))),
+    update.url && h('p', { class: 'open' }, pullLink(run, 'Open pull request ')))
+}
+
 /** @param {Group<Vulnerability>} group @param {boolean} across show projects */
 function vulnerabilityRow(group, across) {
   const items = group.entries.map((e) => e.item)
@@ -161,7 +195,7 @@ function vulnerabilityRow(group, across) {
   return disclosure(
     [
       h('span', {}, tag(severity)),
-      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(versions))),
+      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(versions)), fixedTag(group.entries)),
       h('span', { class: 'change' }, 'Fix: ', few(fixes, 2)),
       projectsCell(group, across),
     ],
@@ -182,10 +216,11 @@ function vulnerabilityRow(group, across) {
         h('ul', { class: 'advisories' }, ...[...advisories.values()].map(({ advisory, versions: affected }) =>
           h('li', {}, tag(advisory.severity), h('span', {}, externalLink(advisory.url, advisory.title),
             versions.length > 1 && h('small', {}, ` affects ${unique(affected).join(', ')}`))))),
-        table(`Where ${group.name} is used`, [...(across ? ['Project'] : []), 'Version', 'Fix', 'Workspace', 'Type', 'Dependency path'], usage,
+        table(`Where ${group.name} is used`, [...(across ? ['Project'] : []), 'Version', 'Fix', ...(updated ? ['Pull request'] : []), 'Workspace', 'Type', 'Dependency path'], usage,
           ({ run, item, use }) => [
             ...(across ? [projectLink(run)] : []),
             h('code', {}, item.version), fixText(item),
+            ...(updated ? [fixedCell({ run, item })] : []),
             join(item.root, use?.workspace ?? '.'),
             use ? typeOf(use) : 'unused',
             use ? h('td', { class: 'long' }, use.path.join(' > ')) : h('td', { class: 'long' }, 'In the lockfile, but no workspace appears to use it'),
@@ -261,6 +296,17 @@ function projectsView() {
       }),
     ]
   }
+  /** @param {Run} run */
+  const pullCell = (run) => {
+    const { update } = run
+    if (!update) return '-'
+    if (!update.url) return 'not updated'
+    const n = update.fixed.filter(Boolean).length
+    return h('span', {}, pullLink(run, 'Open '), ' ',
+      update.state === 'existing' ? 'opened earlier' : n === update.fixed.length ? tag('fixed', `✓ ${n} of ${n} fixed`) : `${n} of ${update.fixed.length} fixed`,
+      update.state === 'draft' && ' ', update.state === 'draft' && tag('incomplete', 'Not ready'))
+  }
+  const fixed = allVulnerabilities.filter(fixedTo).length
   const warnings = data.projects.reduce((n, run) => n + warningsOf(run).length, 0)
   const packages = unique(allVulnerabilities.map((e) => e.item.name)).length
   const affected = unique(allVulnerabilities.map((e) => e.run)).length
@@ -275,20 +321,22 @@ function projectsView() {
     audited.length > 0 && h('p', {}, outdated.length
       ? `${count(unique(outdated.map((e) => e.item.name)).length, 'direct dependency', 'direct dependencies')} can be updated.`
       : 'No updates found for direct dependencies.'),
+    fixed > 0 && h('p', {}, tag('fixed', '✓'), ` ${fixed} of ${count(allVulnerabilities.length, 'vulnerable finding')} fixed in pull requests. The numbers below are from before the update and hold until you merge.`),
     coverage(),
     h('div', { class: 'scroll', tabindex: '0', role: 'region', 'aria-label': 'Projects' }, h('table', { class: 'matrix' },
       h('thead', {},
         h('tr', {}, h('th', { rowspan: '2', scope: 'col' }, 'Project'), h('th', { rowspan: '2', scope: 'col' }, 'Status'),
+          updated && h('th', { rowspan: '2', scope: 'col' }, 'Pull request'),
           h('th', { colspan: '5', scope: 'colgroup' }, 'Vulnerable packages'), h('th', { colspan: '3', scope: 'colgroup' }, 'Outdated dependencies'),
           h('th', { rowspan: '2', scope: 'col', class: 'n' }, 'Warnings')),
         h('tr', {}, ...[...SEVERITIES, ...BUMPS].map((t) => h('th', { scope: 'col', class: 'n' }, t)))),
       h('tbody', {}, ...runs.map((run) => h('tr', {},
-        h('th', { scope: 'row' }, projectLink(run)), h('td', {}, tag(run.status, STATUS[run.status])),
+        h('th', { scope: 'row' }, projectLink(run)), h('td', {}, tag(run.status, STATUS[run.status])), updated && h('td', { class: 'pull' }, pullCell(run)),
         ...(run.ok
           ? [...numbers(run), number(warningsOf(run).length, 'incomplete', `${warningsOf(run).length} warnings in ${run.project.name}`, projectHash(run))]
           : [h('td', { colspan: '9', class: 'error' }, run.error)])))),
       audited.length > 0 && data.projects.length > 1 && h('tfoot', {}, h('tr', {},
-        h('th', { scope: 'row' }, 'Total'), h('td', {}, failed.length ? `${audited.length} of ${data.projects.length}` : ''),
+        h('th', { scope: 'row' }, 'Total'), h('td', {}, failed.length ? `${audited.length} of ${data.projects.length}` : ''), updated && h('td'),
         ...numbers(null), number(warnings, 'incomplete', ''))))),
   ]
 }
@@ -400,7 +448,9 @@ function projectView(run) {
   const more = addRows(list, vulnerabilities, (group) => vulnerabilityRow(group, false))
   return [
     ...head,
+    result.source && h('p', { class: 'path' }, `Audited: latest ${result.source.branch} at ${result.source.commit.slice(0, 7)} from origin`),
     h('p', { class: 'path' }, 'Markdown for AI agents: ', run.report),
+    updateNotice(run),
     warnings.length > 0 && h('div', { class: 'notice' }, h('h2', {}, 'Not fully checked'), h('ul', {}, ...warnings.map((w) => h('li', {}, w)))),
     h('h2', {}, `Vulnerable packages (${vulnerabilities.length}${vulnerabilities.length < result.vulnerabilities.length ? `, in ${result.vulnerabilities.length} versions` : ''})`),
     vulnerabilities.length ? list : h('p', {}, warnings.length ? 'No known vulnerabilities in what was checked.' : 'No known vulnerabilities.'),

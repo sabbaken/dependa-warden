@@ -1,6 +1,6 @@
 import semver from 'semver'
 import { posix } from 'node:path'
-import { detect, readGraph, type PackageManager } from './detect.ts'
+import { detect, folder, readGraph, type PackageManager } from './detect.ts'
 import type { LockGraph } from './lockfile/types.ts'
 import { fetchAdvisories, fetchPackument, type Advisory, type Packument } from './registry.ts'
 import type { Project } from './store.ts'
@@ -38,6 +38,8 @@ export interface Outdated {
 export interface AuditResult {
   project: Project
   date: string
+  /** The audited commit of the default branch; missing if the files of the folder were audited. */
+  source?: { branch: string; commit: string }
   roots: { path: string; pm: PackageManager; workspaces: { path: string; scripts: string[] }[]; packages: number }[]
   vulnerabilities: Vulnerability[]
   outdated: Outdated[]
@@ -47,8 +49,8 @@ export interface AuditResult {
 
 const CHECKS = /^(build|lint|typecheck|type-check|test|e2e|check)(:|$)/
 
-export async function audit(project: Project): Promise<AuditResult> {
-  const { roots, warnings, privateScopes } = await detect(project.path)
+export async function audit(project: Project, source = folder(project.path)): Promise<AuditResult> {
+  const { roots, warnings, privateScopes } = await detect(project.path, source)
   if (!roots.length) throw new Error('no pnpm, npm or yarn lockfile found')
   const isPublic = (name: string) => !privateScopes.has(name.split('/')[0]!)
   const result: AuditResult = { project, date: new Date().toISOString(), roots: [], vulnerabilities: [], outdated: [], warnings }
@@ -59,7 +61,7 @@ export async function audit(project: Project): Promise<AuditResult> {
     roots.map(async (root) => {
       let graph: LockGraph
       try {
-        graph = await readGraph(project.path, root)
+        graph = await readGraph(project.path, root, source)
       } catch (error) {
         lastError = error
         warnings.push(`${posix.join(root.path, root.lockfile)}: NOT AUDITED, ${(error as Error).message}`)

@@ -25,6 +25,9 @@ export function runScreen(app: App): Screen {
   let crash = ''
   let opened = ''
   let unopened = false
+  /** Why the page does not show the last pull requests. */
+  let stale = ''
+  let saving = Promise.resolve()
   let asking: 'leave' | 'quit' | null = null
   let offset = 0
   let last = 0
@@ -52,16 +55,23 @@ export function runScreen(app: App): Screen {
     }
     if (result?.page) void openPage(result.page)
     if (result && updating) {
-      updates = startUpdates(app, result.projects, abort.signal, app.note)
+      const audit = result
+      // After each project, so that the report is right even if the rest is stopped. One write at a time.
+      updates = startUpdates(app, audit.projects, abort.signal, app.note, (outcomes) => {
+        if (audit.page) saving = saving.then(() => app.host.updatePage(audit, outcomes)).then(() => { stale = '' }, (error: Error) => { stale = error.message })
+      })
       app.note = ''
       app.changed()
       await updates.done
+      await saving
       if (follow) offset = 0
     }
     clearInterval(timer)
     took = Date.now() - started
     asking = null
     app.changed()
+    // The tab opened after the audit does not reload by itself.
+    if (result?.page && !stale && updates?.urls().length && !abort.signal.aborted) void openPage(result.page)
   }
 
   async function openPage(path: string) {
@@ -101,6 +111,7 @@ export function runScreen(app: App): Screen {
     return [
       ...rows(updates ? `${updates.summary()}${running() ? `, ${time()}` : ` (${time()})`}` : `Finished: ${counts.map(([s, n]) => `${n} ${s}`).join(', ')} (${time()})`, 'bold'),
       ...(!result.page ? rows(`✗ HTML report not written: ${result.pageError}`, 'red') : brief ? [] : rows(`HTML report: ${short(result.page)}`)),
+      ...(stale ? rows(`✗ HTML report not updated: ${stale}`, 'red') : []),
       ...(opened && (!brief || unopened) ? rows(opened) : []),
     ]
   }

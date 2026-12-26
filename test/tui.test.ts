@@ -136,7 +136,7 @@ async function start(host: Partial<Host> = {}) {
   const size = { columns: 100, rows: 24 }
   const app = new App({
     size: () => size, draw() {}, quit(_code, lines) { calls.quit++; calls.printed = lines },
-    runAudit: async () => { throw new Error('not expected') }, fixProjects: async () => { throw new Error('not expected') }, openFile: async (path) => { calls.opened.push(path); return true }, ...host,
+    runAudit: async () => { throw new Error('not expected') }, updatePage: async () => '', fixProjects: async () => { throw new Error('not expected') }, openFile: async (path) => { calls.opened.push(path); return true }, ...host,
   })
   const screen = () => plain(app.frame().lines).join('\n')
   const until = async (text: string) => {
@@ -278,12 +278,13 @@ test('only files and GitHub pages can be opened', () => {
 })
 
 /** The run screen in the middle of an update: "a" has a safe version, "b" too, the audit of "c" failed. */
-async function startUpdate(note = '') {
+async function startUpdate(note = '', updatePage: Host['updatePage'] = async () => '') {
   let options: Parameters<typeof import('../src/fix/fix.ts').fixProjects>[1] = {}
   let queue: string[] = []
   let end = { resolve: () => {}, reject: (_: unknown) => {} }
   const names = ['a', 'b', 'c']
   const t = await start({
+    updatePage,
     runAudit: async (projects, onProgress) => {
       const runs = projects.map((p): ProjectRun => (p.name === 'c' ? { project: p, ok: false, error: 'no lockfile' } : okRun(p.name, { vulnerabilities: [vulnerable('1.0.1')] })))
       runs.forEach((r) => onProgress!(r))
@@ -315,7 +316,8 @@ async function startUpdate(note = '') {
 const footerOf = (screen: string) => screen.split('\n').slice(-2).join('\n')
 
 test('the update follows the audit, shows its progress and ends with pull requests', async () => {
-  const t = await startUpdate()
+  const saved: string[][] = []
+  const t = await startUpdate('', async (_run, outcomes) => { saved.push([...outcomes.keys()]); return '' })
   assert.deepEqual(t.queue(), ['a', 'b'])
   t.step('a', 'agent', '$ npm update x', 2)
   assert.match(t.screen(), /Updating a \(1 of 2\)/)
@@ -328,12 +330,23 @@ test('the update follows the audit, shows its progress and ends with pull reques
   t.finish()
   await t.until('Finished: 1 pull request opened, 1 already open, 1 not updated')
   assert.match(footerOf(t.screen()), /p open pull requests   o open report   Esc back to projects   q quit/)
-  assert.deepEqual(t.calls.opened, ['/reports/page.html'])
+  // After the audit, and again with the pull requests in it.
+  assert.deepEqual(t.calls.opened, ['/reports/page.html', '/reports/page.html'])
+  assert.deepEqual(saved, [['a'], ['a', 'b']])
   t.press('p')
   await t.until('GitHub is open')
-  assert.deepEqual(t.calls.opened.slice(1), [url(1), url(2)])
+  assert.deepEqual(t.calls.opened.slice(2), [url(1), url(2)])
   t.press('q')
   assert.deepEqual(t.calls.printed, [`Pull request for a: ${url(1)}`])
+})
+
+test('a report that could not be updated says so and is not opened again', async () => {
+  const t = await startUpdate('', async () => { throw new Error('disk full') })
+  t.outcome('a', { status: 'opened', url: url(1), draft: false, report: report() })
+  t.finish()
+  await t.until('HTML report not updated: disk full')
+  await t.until('Finished:')
+  assert.deepEqual(t.calls.opened, ['/reports/page.html'])
 })
 
 test('the note goes to one update only', async () => {

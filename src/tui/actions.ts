@@ -11,7 +11,7 @@ export type ActionId = 'audit' | 'update'
 interface Action { id: ActionId; label: string; about: string; needs?: ActionId; locked?: string }
 
 export const ACTIONS: readonly Action[] = [
-  { id: 'audit', label: 'Audit dependencies', about: 'Find known vulnerabilities and outdated packages. Changes nothing.' },
+  { id: 'audit', label: 'Audit dependencies', about: 'Find known vulnerabilities and outdated packages in the latest default branch. Changes nothing.' },
   {
     id: 'update', label: 'Update vulnerable dependencies to safe versions', needs: 'audit', locked: 'tick the audit first',
     about: 'Claude Code updates them, adapts the code if needed, and opens a pull request per project. Never merges.',

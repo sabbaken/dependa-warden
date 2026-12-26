@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { parseArgs, styleText } from 'node:util'
 import { describeRoots, detect } from './detect.ts'
 import { openFile } from './open.ts'
-import { summarize } from './report.ts'
+import { describeSource, summarize } from './report.ts'
 import { runAudit, type ProjectRun } from './run.ts'
 import { addProject, KEEP_DAYS, lastFailure, latestPage, latestReport, loadProjects, removeOldReports, removeProjects, short, type Project } from './store.ts'
 
@@ -22,7 +22,9 @@ In the interface you can also update vulnerable dependencies to safe versions:
 Claude Code does it in a separate copy, and you get a pull request per project.
 It is never merged for you.
 
-An audit writes one HTML page for all its projects and opens it in the browser;
+An audit gets the latest default branch from the remote "origin" and checks that,
+not the files in your folder. Your folder and branches are not changed.
+It writes one HTML page for all its projects and opens it in the browser;
 --no-open only prints its path. Reports older than ${KEEP_DAYS} days are deleted at every start.
 `
 
@@ -51,6 +53,7 @@ function printRun(run: ProjectRun) {
   console.log(
     [
       `\n${styleText('bold', name)}`,
+      ...(run.result.source ? [`  audited:    ${describeSource(run.result)}`] : []),
       `  vulnerable: ${styleText(run.result.vulnerabilities.length ? 'red' : warnings ? 'yellow' : 'green', vulnerabilities)}`,
       `  outdated:   ${outdated}`,
       ...(warnings ? [styleText('yellow', `  ${warnings} warning(s): audit is incomplete, see the report`)] : []),
