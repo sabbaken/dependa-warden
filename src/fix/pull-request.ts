@@ -73,6 +73,7 @@ export function pullRequestBody(report: FixReport, folders: string[]): string {
       out.push('## Checks', table(['Check', 'Before', 'After'], checks.slice(0, limit).map((c) => [
         code(checkLabel(c)), c.before, c.before === 'passed' && c.after !== 'passed' ? `**${c.after}**` : c.after,
       ])) + more(checks.length))
+      if (checks.some((c) => c.before !== 'passed')) out.push('A check that did not pass before the update cannot show whether the update broke something.')
     }
     out.push('---', 'Opened by upgrader. Claude Code made the change; versions, vulnerabilities and check results come from an audit and check runs before and after it.')
     return `${out.join('\n\n')}\n`

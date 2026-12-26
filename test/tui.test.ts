@@ -302,7 +302,7 @@ async function startUpdate() {
     ...t, queue: () => queue, signal: () => (options as FixOptions).signal!,
     step: (name: string, step: Step, detail = '', round?: number) => options!.onProgress!({ project: find(name), step, detail, ...(round ? { round } : {}) }),
     outcome: (name: string, outcome: object) => options!.onOutcome!({ project: find(name), log: null, ...outcome } as FixOutcome),
-    finish: () => end.resolve(), abort: () => end.reject(options!.signal!.reason),
+    finish: () => end.resolve(), abort: (error?: Error) => end.reject(error ?? options!.signal!.reason),
   }
 }
 const footerOf = (screen: string) => screen.split('\n').slice(-2).join('\n')
@@ -359,6 +359,19 @@ test('stopping an update waits for the cleanup and keeps the results on the scre
   await t.until('Stopped: 0 pull requests opened, 3 not updated')
   assert.match(t.screen(), /a +STOPPED[\s\S]*b +NOT STARTED/)
   assert.equal(t.calls.quit, 0)
+})
+
+test('a copy that could not be removed is not called discarded', async () => {
+  const t = await startUpdate()
+  t.outcome('a', { status: 'nothing', reason: 'no-improvement', message: 'm', remaining: [], warnings: [], leftover: '/w/a' })
+  t.step('b', 'agent')
+  t.press('q', 'y')
+  t.abort(new Error('could not remove the unfinished copy in /w/b'))
+  await t.until('Stopped:')
+  assert.match(t.screen(), /Could not remove its copy in \/w\/a/)
+  assert.match(t.screen(), /Stopped, but could not remove the unfinished copy in \/w\/b/)
+  assert.doesNotMatch(t.screen(), /discarded/)
+  assert.equal(t.calls.printed.length, 2)
 })
 
 test('quitting waits for the cleanup and prints a pull request that still opened', async () => {

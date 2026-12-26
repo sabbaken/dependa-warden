@@ -12,7 +12,7 @@ CLI that audits dependencies across several local Node.js / JavaScript / TypeScr
 - User data (project list, reports) lives in `~/.upgrader`. Set `UPGRADER_HOME` to a temporary folder when testing by hand.
 
 Updating vulnerable dependencies (`src/fix/`, entry `fixProjects` in `fix.ts`; the interface runs it after the audit, in `src/tui/update.ts`):
-- It audits first, and works in a git worktree under `UPGRADER_HOME/worktrees` on a new branch from the remote default branch, never in the user's own checkout.
+- It audits first, and works in a git worktree under `UPGRADER_HOME/worktrees` on a new branch from the remote default branch, never in the user's own checkout. It needs 2 GB of free disk space.
 - The result is a pull request, a draft if a check that passed before now fails or cannot run. The CLI pushes only its own new branch; it never merges.
 - Claude Code changes the files. It does not commit, push or call GitHub: its permissions and the sandbox settings in `agent.ts` prevent that, never loosen them to `bypassPermissions`.
 - Trust the audits, installs and checks that the CLI runs before and after, not what the agent says. Checks run with their original commands even if the script was changed.

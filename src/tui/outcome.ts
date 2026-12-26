@@ -1,3 +1,4 @@
+import { checkLabel } from '../fix/checks.ts'
 import type { FixOutcome, Step } from '../fix/types.ts'
 import type { ProjectRun } from '../run.ts'
 import { short } from '../store.ts'
@@ -42,7 +43,8 @@ export function outcomeView(outcome: FixOutcome): View {
   const log = outcome.log ? [`Log: ${short(outcome.log)}`] : []
   switch (outcome.status) {
     case 'opened': {
-      const { fixed, remaining, draftReasons, warnings } = outcome.report
+      const { fixed, remaining, draftReasons, warnings, checks } = outcome.report
+      const useless = checks.filter((c) => c.before !== 'passed').map(checkLabel)
       const names = [...new Set(fixed.map((f) => `${f.name} ${f.from} → ${f.to.join(', ') || 'removed'}`))]
       const ready = !outcome.draft && !draftReasons.length
       return {
@@ -53,6 +55,7 @@ export function outcomeView(outcome: FixOutcome): View {
           ...draftReasons.map((reason) => `Not ready: ${reason}`),
           `Updated: ${names.slice(0, SHOWN).join('; ')}${names.length > SHOWN ? `; and ${names.length - SHOWN} more` : ''}`,
           ...(remaining.length ? [`Still vulnerable: ${count(remaining.length, 'package')}, see the pull request.`] : []),
+          ...(useless.length ? [`Did not pass before the update either, so not verified: ${useless.join(', ')}.`, ...log] : []),
           ...unchecked(warnings),
         ],
       }

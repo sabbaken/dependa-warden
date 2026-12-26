@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { audit as auditProject } from '../audit.ts'
 import { detect } from '../detect.ts'
 import { HOME, type Project } from '../store.ts'
@@ -18,16 +19,18 @@ export interface FixOptions {
   signal?: AbortSignal
 }
 
-type Ending = FixOutcome extends infer O ? (O extends FixOutcome ? Omit<O, 'project' | 'log'> : never) : never
+type Ending = FixOutcome extends infer O ? (O extends FixOutcome ? Omit<O, 'project' | 'log' | 'leftover'> : never) : never
 type Report = (step: Step, detail: string, round?: number) => void
 
 /** Updates the project's vulnerable dependencies in a separate worktree and opens a pull request. Prints nothing.
- *  Rejects only when aborted; wait for that before leaving the program, or the worktree stays behind. */
+ *  Rejects only when aborted, with the reason of the signal or with an error if the worktree could not be removed.
+ *  Wait for that before leaving the program, or the worktree stays behind. */
 export async function fixProject(project: Project, { onProgress = () => {}, signal }: FixOptions = {}): Promise<FixOutcome> {
   signal?.throwIfAborted()
   let step = 'preflight' as Step
   let log: Log | null = null
   let repo: Repo | null = null
+  let leftover = null as string | null
   const report: Report = (now, detail, round) => {
     step = now
     log?.write(`\n== ${now}${round ? ` ${round}` : ''}: ${detail}\n`)
@@ -35,7 +38,10 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
   }
   const cleanup = async () => {
     report('cleanup', 'Removing the worktree')
-    await repo?.cleanup().catch((error: Error) => log?.write(`\ncleanup failed: ${error.message}\n`))
+    await repo?.cleanup().catch((error: Error) => {
+      log?.write(`\ncleanup failed: ${error.message}\n`)
+      if (existsSync(repo!.worktree)) leftover = repo!.worktree
+    })
   }
   let ending: Ending
   try {
@@ -49,12 +55,13 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
     if (signal?.aborted && (step !== 'publish' || error === signal.reason)) {
       await cleanup()
       await log?.close()
-      throw signal.reason
+      throw leftover ? new Error(`could not remove the unfinished copy in ${leftover}`) : signal.reason
     }
     const failedAt = step
     const keep = (failedAt === 'agent' || failedAt === 'verify' || failedAt === 'publish') && (await repo?.hasWork().catch(() => true))
     log?.write(`\nfailed: ${(error as Error).stack}\n`)
     if (!keep) await cleanup()
+    else await repo!.shrink().catch((e: Error) => log?.write(`\nshrink failed: ${e.message}\n`))
     ending = {
       status: 'failed', step: failedAt, error: (error as Error).message,
       worktree: keep ? repo!.worktree : null, branch: keep ? repo!.branch : null,
@@ -62,7 +69,7 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
   }
   log?.write(`\n== ${ending.status}\n`)
   await log?.close()
-  return { project, log: log?.path ?? null, ...ending }
+  return { project, log: log?.path ?? null, leftover, ...ending }
 }
 
 async function work(project: Project, repo: Repo, log: Log, report: Report, signal?: AbortSignal): Promise<Ending> {
@@ -112,11 +119,21 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, sign
   let prompt = firstPrompt(vulnerabilities, baseline, packages.commands)
   let tree = (await repo.git(['rev-parse', 'HEAD^{tree}'])).trim()
   let summary: AgentSummary = { codeChanges: [], reviewerNotes: [], notDone: [] }
+  let stopped = ''
   let verified: { after: Snapshot; install: string | null; runs: CheckRun[] } | null = null
 
   for (let round = 1; round <= MAX_ROUNDS; round++) {
     report('agent', round === 1 ? 'Claude Code is reading the project' : 'Claude Code is repairing problems', round)
-    summary = await agent.work(prompt, (detail) => report('agent', detail, round))
+    try {
+      summary = await agent.work(prompt, (detail) => report('agent', detail, round))
+    } catch (error) {
+      // An earlier round may have been verified, and its work is still staged.
+      if (signal?.aborted || !verified || verified.install || !compare(before, verified.after, summary).fixed.length) throw error
+      log.write(`\nround ${round} failed, using the round before: ${(error as Error).message}\n`)
+      stopped = 'Claude Code stopped before it had repaired everything.'
+      await repo.undoUnstaged()
+      break
+    }
     report('verify', 'Reading the changes', round)
     const next = await repo.stage(generated)
     if (next === tree) break // nothing new to verify
@@ -155,6 +172,7 @@ async function work(project: Project, repo: Repo, log: Log, report: Report, sign
     ...result, summary,
     checks: runs.map(({ root, name, state }, i) => ({ root, name, before: baseline[i]!.state, after: state })),
     draftReasons: [
+      ...(stopped ? [stopped] : []),
       ...(install ? ['The install with a frozen lockfile fails, so no check could run.'] : []),
       ...(install ? [] : runs.flatMap((c, i) => (baseline[i]!.state === 'passed' && c.state !== 'passed'
         ? [`The check "${checkLabel(c)}" passed before the update; now: ${c.state}.`] : []))),

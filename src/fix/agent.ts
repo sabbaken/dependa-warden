@@ -33,12 +33,13 @@ export interface AgentOptions {
 }
 
 /** Claude Code may edit files in the project and run package managers there. Everything else is refused, nothing asks. */
-export function agentArgs({ commonDir, commands, caches }: AgentOptions): string[] {
+export function agentArgs({ dir, commonDir, commands, caches }: AgentOptions): string[] {
   const settings = {
     disableAllHooks: true,
     // The system enforces what command patterns cannot: no writes outside the project, no hosts but the registry.
     sandbox: {
       enabled: true,
+      failIfUnavailable: true,
       autoAllowBashIfSandboxed: false,
       allowUnsandboxedCommands: false,
       filesystem: {
@@ -46,7 +47,8 @@ export function agentArgs({ commonDir, commands, caches }: AgentOptions): string
           ...caches, ...['Library/Caches/pnpm', '.cache/pnpm', '.cache/node'].map((path) => join(homedir(), path)),
           `/tmp/pnpm-store-operation-locks-${process.getuid?.()}`, // pnpm 12 ignores TMPDIR for these
         ].flatMap((path) => (existsSync(path) ? [realpathSync(path)] : [])),
-        denyWrite: [commonDir],
+        // The file ".git" says where that folder is.
+        denyWrite: [commonDir, join(dir, '.git')],
       },
       // The registry is reachable, so a publish token must not be.
       credentials: { files: ['~/.npmrc', '~/.config/gh'].map((path) => ({ path, mode: 'deny' })) },

@@ -97,15 +97,21 @@ export class App {
 
   /** Quits without waiting for a cleanup. */
   quitNow(code: number) {
-    this.host.quit(code, [...this.#results, `Quit before the cleanup finished: an unfinished copy may be left in ${short(HOME)}/worktrees`])
+    this.host.quit(code, [...this.#results, `Quit before the cleanup finished: an unfinished copy may be left in ${short(HOME)}/worktrees, and a branch without a pull request on GitHub`])
+  }
+
+  /** Prints the text in the normal terminal at the end. */
+  keep(text: string) {
+    this.#results.push(clean(text))
   }
 
   remember(outcome: FixOutcome) {
     const name = outcome.project.name
-    if (outcome.status === 'opened') this.#results.push(clean(`Pull request for ${name}: ${outcome.url}`))
+    if (outcome.status === 'opened') this.keep(`Pull request for ${name}: ${outcome.url}`)
     else if (outcome.status === 'failed' && outcome.worktree) {
-      this.#results.push(clean(`The update of ${name} failed (${cut(outcome.error, 200)}). Unfinished work is kept in ${short(outcome.worktree)}`))
+      this.keep(`The update of ${name} failed (${cut(outcome.error, 200)}). Unfinished work is kept in ${short(outcome.worktree)}`)
     }
+    if (outcome.leftover) this.keep(`Could not remove the copy of ${name} in ${short(outcome.leftover)}`)
   }
 
   /** Draws soon; many changes at once give one frame. */

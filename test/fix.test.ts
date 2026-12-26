@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import fsPromises from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, mock, test } from 'node:test'
@@ -12,6 +14,11 @@ const bin = join(home, 'bin')
 process.env.FAKE_HOME = home
 process.env.PATH = `${bin}:${process.env.PATH}`
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' })
+
+// The tests must not depend on the disk of this computer.
+const disk = { bavail: 100, bsize: 1e9 }
+mock.method(fsPromises, 'statfs', async () => disk)
+syncBuiltinESMExports()
 
 const { fixProject, fixProjects } = await import('../src/fix/fix.ts')
 const { selectChecks } = await import('../src/fix/checks.ts')
@@ -138,6 +145,16 @@ const opened = (outcome: FixOutcome) => {
   return outcome as FixOutcome & { status: 'opened' }
 }
 
+test('too little room on the disk stops before anything is copied', async () => {
+  const { project, called, worktrees, assertUntouched } = makeProject()
+  disk.bavail = 1
+  const outcome = await fixProject(project)
+  disk.bavail = 100
+  assert.ok(outcome.status === 'failed' && /only 1\.0 GB is free/.test(outcome.error), JSON.stringify(outcome))
+  assert.deepEqual([called('npm'), worktrees()], [[], []])
+  assertUntouched()
+})
+
 describe('fixing a project', { concurrency: 6 }, () => {
   test('opens a pull request with only our change, and leaves the checkout alone', async () => {
     const { project, origin, branches, called, read, worktrees, assertUntouched } = makeProject({},
@@ -225,7 +242,12 @@ describe('fixing a project', { concurrency: 6 }, () => {
 
   test('a failure keeps the worktree only if it holds work, and the next project still runs', async () => {
     const broken = makeProject()
-    const good = makeProject({}, `() => { bump(); return { error: 'usage limit reached' } }`)
+    const good = makeProject({ '.gitignore': 'node_modules' }, `async () => {
+      bump()
+      ;(await import('node:fs')).mkdirSync('node_modules/lodash', { recursive: true })
+      writeFileSync('node_modules/lodash/index.js', '')
+      return { error: 'usage limit reached' }
+    }`)
     git(broken.project.path, 'remote', 'set-url', 'origin', 'https://gitlab.com/a/b.git')
     const outcomes = await fixProjects([broken.project, good.project])
     const [first, second] = outcomes
@@ -234,6 +256,7 @@ describe('fixing a project', { concurrency: 6 }, () => {
     assert.ok(second!.status === 'failed' && second!.step === 'agent' && /usage limit reached/.test(second!.error))
     const { worktree } = second as { worktree: string }
     assert.match(readFileSync(join(worktree, 'package-lock.json'), 'utf8'), /4\.0\.1/)
+    assert.ok(!existsSync(join(worktree, 'node_modules')))
     assert.deepEqual(good.branches(), [])
     git(good.project.path, 'worktree', 'remove', '--force', worktree)
   })
@@ -296,6 +319,46 @@ describe('fixing a project', { concurrency: 6 }, () => {
     assert.deepEqual([branches(), worktrees()], [[], []])
     assertUntouched()
   })
+
+  test('verified work survives a later round that crashes, without its unfinished changes', async () => {
+    const { project, origin, branches, read, worktrees } = makeProject({},
+      `() => { bump(); return {} }, () => { writeFileSync('code.txt', 'half'); writeFileSync('new.txt', ''); return { error: 'usage limit reached' } }`)
+    const outcome = opened(await fixProject(project))
+    assert.equal(outcome.draft, true)
+    assert.match(read('body'), /stopped before it had repaired everything/)
+    assert.equal(git(origin, 'diff', '--name-only', 'trunk', branches()[0]!).trim(), 'package-lock.json')
+    assert.deepEqual(worktrees(), [])
+  })
+
+  test('a changed address in ".git" cannot lead git into the checkout', async () => {
+    const { project, branches, assertUntouched } = makeProject({}, `() => { bump(); writeFileSync('.git', 'gitdir: ' + process.env.FAKE_HOME + '/evil/.git'); return {} }`)
+    const evil = join(home, 'evil')
+    git(home, 'clone', '-q', project.path, evil)
+    const start = git(evil, 'status', '--porcelain', '--branch')
+    const outcome = await fixProject(project)
+    assert.ok(outcome.status === 'failed' && outcome.worktree && /"\.git" of the worktree was changed/.test(outcome.error), JSON.stringify(outcome))
+    assert.equal(git(evil, 'status', '--porcelain', '--branch'), start)
+    assert.deepEqual(branches(), [])
+    rmSync(outcome.worktree, { recursive: true })
+    git(project.path, 'worktree', 'prune')
+    git(project.path, 'branch', '-D', outcome.branch!)
+    assertUntouched()
+  })
+
+  test('a server that a check left behind in its own process group is stopped', async () => {
+    const serve = `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })
+child.unref()
+require('node:fs').appendFileSync('pids', child.pid + '\\n')
+`
+    const { project } = makeProject({ 'package.json': manifest({ test: 'node serve.cjs' }), 'serve.cjs': serve, '.gitignore': 'pids' }, `() => {
+      writeFileSync(state + '/pids', readFileSync('pids', 'utf8'))
+      return {}
+    }`)
+    await fixProject(project)
+    const pids = readFileSync(join(home, 'state', project.name, 'pids'), 'utf8').trim().split('\n').map(Number)
+    assert.equal(pids.length, 1)
+    assert.throws(() => process.kill(pids[0]!, 0), { code: 'ESRCH' })
+  })
 })
 
 test('checks are chosen by name and body', () => {
@@ -330,6 +393,7 @@ test('a new version with the same advisory is not a fix, and a lost lockfile is 
   const summary = { codeChanges: [], reviewerNotes: [], notDone: [] }
   assert.deepEqual(compare(snapshot(['1.0.0']), snapshot(['2.0.0']), summary).fixed, [])
   assert.deepEqual(compare(snapshot(['1.0.0', '2.0.0']), snapshot(['2.0.0']), summary).fixed.map((f) => f.from), ['1.0.0'])
+  assert.deepEqual(compare(snapshot(['1.0.0', '2.0.0']), { ...snapshot([]), installed: snapshot(['1.0.1', '2.0.1']).installed }, summary).fixed.map((f) => f.to), [['1.0.1'], ['2.0.1']])
   assert.throws(() => compare(snapshot(['1.0.0']), snapshot([], 0), summary), /could not be audited/)
 })
 

@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -39,6 +40,8 @@ export interface RunOptions {
   input?: string
   signal?: AbortSignal
   onLine?: (line: string) => void
+  /** Also stops programs it left running in other process groups. Not for programs that may start a service for others, such as git. */
+  sweep?: boolean
 }
 export interface RunResult { code: number | null; timedOut: boolean; stdout: string; /** End of stdout and stderr together. */ output: string }
 
@@ -77,6 +80,13 @@ async function killTree(pid: number) {
   send([-pid, ...pids], 'SIGKILL')
 }
 
+/** Programs that have the mark in their environment, wherever they are in the process tree. */
+async function marked(mark: string): Promise<number[]> {
+  const args = [process.platform === 'darwin' ? '-AEww' : 'axeww', '-o', 'pid=,command=']
+  const { stdout } = await promisify(execFile)('ps', args, { maxBuffer: 64 * KEEP }).catch(() => ({ stdout: '' }))
+  return stdout.split('\n').filter((line) => line.includes(mark)).map((line) => parseInt(line, 10))
+}
+
 process.on('exit', () => {
   if (!live.size) return
   let table = ''
@@ -85,11 +95,12 @@ process.on('exit', () => {
 })
 
 /** Runs a program without a shell or terminal. Rejects if it cannot start or is aborted; a bad exit code is a result. */
-export async function run(command: string, args: string[], { cwd, env, timeout, log, input, signal, onLine }: RunOptions): Promise<RunResult> {
+export async function run(command: string, args: string[], { cwd, env, timeout, log, input, signal, onLine, sweep }: RunOptions): Promise<RunResult> {
   signal?.throwIfAborted()
   log.write(`\n[${new Date().toISOString()}] $ ${[command, ...args].join(' ')}\n`)
   // Its own session: nothing can prompt on our terminal, and the whole group can be stopped.
-  const child = spawn(command, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  const mark = `UPGRADER_RUN=${randomUUID()}`
+  const child = spawn(command, args, { cwd, env: { ...env, UPGRADER_RUN: mark.split('=')[1] }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
   let stdout = ''
   let output = ''
   let timedOut = false
@@ -122,7 +133,9 @@ export async function run(command: string, args: string[], { cwd, env, timeout, 
       child.once('exit', resolve)
     })
     await killing
-    send([-child.pid!], 'SIGKILL') // servers it left behind would hold their ports
+    // Servers it left behind would hold their ports.
+    send([-child.pid!], 'SIGKILL')
+    if (sweep) send(await marked(mark), 'SIGKILL')
     await Promise.race([closed, new Promise((r) => setTimeout(r, 1000).unref())])
     signal?.throwIfAborted()
     log.write(`\n[exit ${timedOut ? 'after timeout' : code}]\n`)

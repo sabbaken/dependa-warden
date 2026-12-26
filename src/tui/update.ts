@@ -1,5 +1,6 @@
 import type { FixOutcome, FixProgress } from '../fix/types.ts'
 import type { ProjectRun } from '../run.ts'
+import { short } from '../store.ts'
 import type { App } from './app.ts'
 import { count, duration, outcomeView, skipReason, STEPS, type View } from './outcome.ts'
 import { cut, pad, width, wrap, type Line } from './text.ts'
@@ -16,6 +17,8 @@ export function startUpdates(app: App, runs: ProjectRun[], signal: AbortSignal) 
   let publishing = false
   let over = false
   let crash = ''
+  /** Why the stopped project's worktree is still there. */
+  let uncleaned = ''
 
   async function run() {
     try {
@@ -38,6 +41,10 @@ export function startUpdates(app: App, runs: ProjectRun[], signal: AbortSignal) 
       }
     } catch (error) {
       if (!signal.aborted) crash = (error as Error).message
+      else if (error !== signal.reason) {
+        uncleaned = `Stopped, but ${(error as Error).message}`
+        app.keep(`${now?.project.name}: ${uncleaned}`)
+      }
     }
     over = true
   }
@@ -47,12 +54,16 @@ export function startUpdates(app: App, runs: ProjectRun[], signal: AbortSignal) 
     const skipped = skipReason(run)
     if (skipped) return skipped
     const done = outcomes.get(name)
-    if (done) return outcomeView(done.outcome)
+    if (done) {
+      const view = outcomeView(done.outcome)
+      const { leftover } = done.outcome
+      return leftover ? { ...view, lines: [...view.lines, `Could not remove its copy in ${short(leftover)}`] } : view
+    }
     if (now?.project.name !== name) {
       return over ? { mark: ['·', 'yellow'], word: 'NOT STARTED', lines: [] } : { mark: ['·', 'dim'], word: 'waiting', lines: [] }
     }
     if (crash) return { mark: ['✗', 'red'], word: 'FAILED', lines: [`Unexpected error: ${crash}`] }
-    if (over) return { mark: ['✗', 'yellow'], word: 'STOPPED', lines: ['Its unfinished work was discarded.'] }
+    if (over) return { mark: ['✗', 'yellow'], word: 'STOPPED', lines: [uncleaned || 'Its unfinished work was discarded.'] }
     return { mark: [spin, 'cyan'], word: signal.aborted ? 'stopping…' : 'updating', lines: [`${now.round && now.round > 1 ? `Round ${now.round}: ` : ''}${STEPS[now.step]}`] }
   }
 

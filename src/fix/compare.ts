@@ -1,4 +1,5 @@
 import { posix } from 'node:path'
+import semver from 'semver'
 import type { AuditResult, Vulnerability } from '../audit.ts'
 import { detect, readGraph } from '../detect.ts'
 import type { AgentSummary, FixedPackage, FixReport, RemainingPackage } from './types.ts'
@@ -55,8 +56,10 @@ export function compare(before: Snapshot, after: Snapshot, summary: AgentSummary
     const present = [...(after.installed.versions.get(key) ?? [])]
     if (present.includes(v.version)) return []
     const added = present.filter((x) => !old.has(x))
+    // Several versions can be installed at once; the one in the same major version is the one that replaced it.
+    const near = added.filter((x) => semver.parse(x)?.major === semver.parse(v.version)?.major)
     return [{
-      root: v.root, name: v.name, from: v.version, to: added.length ? added : present, severity: advisories[0]!.severity, advisories,
+      root: v.root, name: v.name, from: v.version, to: near.length ? near : added.length ? added : present, severity: advisories[0]!.severity, advisories,
       direct: v.usedBy.some((u) => u.path.length === 1), dev: v.usedBy.length > 0 && v.usedBy.every((u) => u.dev),
     }]
   })

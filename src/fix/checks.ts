@@ -54,7 +54,7 @@ export async function openPackages(dir: string, roots: InstallRoot[], log: Log, 
     TURBO_CACHE_DIR: join(dir, 'node_modules', '.cache', 'turbo'),
   })
   const start = (root: string, command: string, args: string[], timeout: number, more: NodeJS.ProcessEnv = {}) =>
-    run(command, args, { cwd: join(dir, root), env: { ...env, ...more }, timeout, log, signal })
+    run(command, args, { cwd: join(dir, root), env: { ...env, ...more }, timeout, log, signal, sweep: true })
 
   /** The installed version if it suits the project, otherwise Corepack's. */
   async function command({ path, pm, manifest }: InstallRoot): Promise<string[]> {

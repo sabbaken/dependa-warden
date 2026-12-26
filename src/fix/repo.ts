@@ -1,8 +1,11 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, statfs } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { HOME, type Project } from '../store.ts'
 import { cleanEnv, MINUTE, must, run, type Log } from './process.ts'
+
+/** A copy of a project with its packages and build results can take more than 1 GB, and a full disk harms every program. */
+const MIN_FREE = 2e9
 
 export const BRANCH_PREFIX = 'upgrader/security-'
 /** Files whose change is the point of an update, never a by-product of a build. */
@@ -42,7 +45,12 @@ export async function openRepo(project: Project, log: Log, signal?: AbortSignal)
   const branch = BRANCH_PREFIX + name
   let worktree = ''
   let base = ''
-  const at = (args: string[], options: GitOptions = {}) => git(args, { cwd: worktree, ...options })
+  let link = ''
+  const at = async (args: string[], options: GitOptions = {}) => {
+    // With another address in ".git", git would work on another repository, such as the user's checkout.
+    if (await readFile(join(worktree, '.git'), 'utf8').catch(() => '') !== link) throw new Error('the file ".git" of the worktree was changed')
+    return git(args, { cwd: worktree, ...options })
+  }
   const list = async (args: string[]) => (await at([...args, '-z'])).split('\0').filter(Boolean)
   const undoUnstaged = async () => {
     await at(['checkout', '-q', '--', '.'])
@@ -60,6 +68,8 @@ export async function openRepo(project: Project, log: Log, signal?: AbortSignal)
       // The configured address first: "insteadOf" rules may hide GitHub in the effective one.
       const slug = parseGitHub(await config('remote.origin.url')) ?? parseGitHub(await git(['remote', 'get-url', 'origin']))
       if (!slug) throw new Error('the remote "origin" is not a github.com repository')
+      const pushUrl = await config('remote.origin.pushurl')
+      if (pushUrl && parseGitHub(pushUrl) !== slug) throw new Error('the remote "origin" pushes to another address than it fetches from')
       await gh(['auth', 'status', '--active', '--hostname', 'github.com']).catch((error: Error) => {
         signal?.throwIfAborted()
         throw new Error(/cannot run/.test(error.message) ? 'the GitHub CLI "gh" is not installed' : `not logged in to GitHub, run "gh auth login" (${error.message})`)
@@ -79,12 +89,17 @@ export async function openRepo(project: Project, log: Log, signal?: AbortSignal)
     },
 
     async createWorktree({ defaultBranch, prefix }: Target): Promise<string> {
-      const remote = `refs/remotes/origin/${defaultBranch}`
-      await git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', `+refs/heads/${defaultBranch}:${remote}`])
       const parent = resolve(HOME, 'worktrees')
       await mkdir(parent, { recursive: true })
+      const { bavail, bsize } = await statfs(parent)
+      if (bavail * bsize < MIN_FREE) {
+        throw new Error(`only ${(bavail * bsize / 1e9).toFixed(1)} GB is free on the disk, a copy of the project with its packages needs ${MIN_FREE / 1e9} GB`)
+      }
+      const remote = `refs/remotes/origin/${defaultBranch}`
+      await git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', `+refs/heads/${defaultBranch}:${remote}`])
       worktree = join(await realpath(parent), `${basename(project.name)}-${name}`)
       await git(['worktree', 'add', '--no-track', '-b', branch, worktree, remote])
+      link = await readFile(join(worktree, '.git'), 'utf8')
       base = (await at(['rev-parse', 'HEAD'])).trim()
       const dir = join(worktree, prefix)
       if (!existsSync(dir)) throw new Error(`the folder ${prefix} is not on the branch ${defaultBranch}`)
@@ -153,11 +168,15 @@ export async function openRepo(project: Project, log: Log, signal?: AbortSignal)
     hasWork: async () => Boolean(worktree && existsSync(worktree)) &&
       ((await at(['status', '--porcelain'], { signal: undefined })) !== '' || (await at(['rev-parse', 'HEAD'], { signal: undefined })).trim() !== base),
 
+    /** Removes ignored files, which are installed packages and build results. A kept worktree would hold gigabytes of them. */
+    shrink: () => at(['clean', '-fdXq'], { signal: undefined }),
+
     async cleanup() {
       if (!worktree) return
       await git(['worktree', 'remove', '--force', '--force', worktree], { signal: undefined }).catch(async () => {
         await rm(worktree, { recursive: true, force: true, maxRetries: 3 })
-        await git(['worktree', 'prune'], { signal: undefined })
+        // Not "prune", which would also forget other worktrees, such as one on a disk that is not connected.
+        await git(['worktree', 'remove', '--force', '--force', worktree], { signal: undefined }).catch(() => {}) // git may not know it
       })
       await git(['branch', '-D', branch], { signal: undefined })
     },

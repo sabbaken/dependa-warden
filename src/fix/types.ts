@@ -69,7 +69,7 @@ export interface FixReport {
   warnings: string[]
 }
 
-export type FixOutcome = { project: Project; /** Path of the full log; null if it could not be created. */ log: string | null } & (
+export type FixOutcome = { project: Project; /** Path of the full log; null if it could not be created. */ log: string | null; /** The worktree, if it had to be removed but could not be. */ leftover: string | null } & (
   | { status: 'opened'; url: string; draft: boolean; report: FixReport }
   | { status: 'existing'; url: string }
   | {
