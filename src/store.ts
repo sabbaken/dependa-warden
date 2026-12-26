@@ -1,0 +1,66 @@
+import { execFile } from 'node:child_process'
+import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import type { AuditResult } from './audit.ts'
+import { renderReport } from './report.ts'
+
+export interface Project { name: string; path: string }
+
+export const HOME = process.env.UPGRADER_HOME ?? join(homedir(), '.upgrader')
+const FILE = join(HOME, 'projects.json')
+
+export async function loadProjects(): Promise<Project[]> {
+  try {
+    return JSON.parse(await readFile(FILE, 'utf8')) as Project[]
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw new Error(`cannot read ${FILE}: ${(error as Error).message}`)
+  }
+}
+
+async function saveProjects(projects: Project[]) {
+  await mkdir(HOME, { recursive: true })
+  await writeFile(`${FILE}.tmp`, `${JSON.stringify(projects, null, 2)}\n`)
+  await rename(`${FILE}.tmp`, FILE)
+}
+
+export async function addProject(input: string): Promise<{ project: Project; added: boolean }> {
+  const path = await realpath(resolve(input.trim().replace(/^~(?=\/|$)/, homedir()))).catch(() => {
+    throw new Error(`folder not found: ${input}`)
+  })
+  if (!(await stat(path)).isDirectory()) throw new Error(`not a folder: ${path}`)
+  await promisify(execFile)('git', ['rev-parse', '--is-inside-work-tree'], { cwd: path }).catch(() => {
+    throw new Error(`not a git repository: ${path}`)
+  })
+  const projects = await loadProjects()
+  const existing = projects.find((p) => p.path === path)
+  if (existing) return { project: existing, added: false }
+  let name = basename(path)
+  for (let n = 2; projects.some((p) => p.name === name); n++) name = `${basename(path)}-${n}`
+  const project = { name, path }
+  await saveProjects([...projects, project].sort((a, b) => a.name.localeCompare(b.name)))
+  return { project, added: true }
+}
+
+export async function removeProjects(names: string[]) {
+  await saveProjects((await loadProjects()).filter((p) => !names.includes(p.name)))
+}
+
+/** Writes a Markdown report for people and agents, and JSON for tools. Returns the Markdown path. */
+export async function saveReport(result: AuditResult): Promise<string> {
+  const dir = join(HOME, 'reports', result.project.name)
+  await mkdir(dir, { recursive: true })
+  const base = join(dir, `${result.date.replace(/[:.]/g, '-')}-audit`)
+  await writeFile(`${base}.json`, `${JSON.stringify(result, null, 2)}\n`)
+  await writeFile(`${base}.md`, renderReport(result))
+  return `${base}.md`
+}
+
+export async function latestReport(name: string): Promise<string | null> {
+  const dir = join(HOME, 'reports', name)
+  const files = await readdir(dir).catch(() => [])
+  const last = files.filter((f) => f.endsWith('-audit.md')).sort().at(-1)
+  return last ? join(dir, last) : null
+}

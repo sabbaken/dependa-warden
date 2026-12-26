@@ -1,0 +1,216 @@
+import semver from 'semver'
+import { posix } from 'node:path'
+import { detect, readGraph, type PackageManager } from './detect.ts'
+import type { LockGraph } from './lockfile/types.ts'
+import { fetchAdvisories, fetchPackument, type Advisory, type Packument } from './registry.ts'
+import type { Project } from './store.ts'
+
+export const SEVERITIES = ['critical', 'high', 'moderate', 'low', 'info'] as const
+export type Severity = (typeof SEVERITIES)[number]
+
+export interface Vulnerability {
+  root: string
+  name: string
+  version: string
+  severity: Severity
+  advisories: { title: string; url: string; severity: Severity }[]
+  /** Smallest newer version without known vulnerabilities; null if there is none. */
+  fix: string | null
+  /** True when the fix may contain breaking changes. */
+  fixIsBreaking: boolean
+  usedBy: { workspace: string; dev: boolean; path: string[] }[]
+}
+
+export type Bump = 'patch' | 'minor' | 'major'
+export interface Outdated {
+  root: string
+  name: string
+  current: string
+  /** Newest version allowed by "^current", if newer than current. */
+  compatible: string | null
+  latest: string
+  bump: Bump
+  deprecated: string | null
+  dev: boolean
+  workspaces: string[]
+}
+
+export interface AuditResult {
+  project: Project
+  date: string
+  roots: { path: string; pm: PackageManager; workspaces: { path: string; scripts: string[] }[]; packages: number }[]
+  vulnerabilities: Vulnerability[]
+  outdated: Outdated[]
+  /** Anything that made the audit incomplete. */
+  warnings: string[]
+}
+
+const CHECKS = /^(build|lint|typecheck|type-check|test|e2e|check)(:|$)/
+
+export async function audit(project: Project): Promise<AuditResult> {
+  const { roots, warnings, privateScopes } = await detect(project.path)
+  if (!roots.length) throw new Error('no pnpm, npm or yarn lockfile found')
+  const isPublic = (name: string) => !privateScopes.has(name.split('/')[0]!)
+  const result: AuditResult = { project, date: new Date().toISOString(), roots: [], vulnerabilities: [], outdated: [], warnings }
+  let audited = 0
+  let lastError: unknown
+
+  await Promise.all(
+    roots.map(async (root) => {
+      let graph: LockGraph
+      try {
+        graph = await readGraph(project.path, root)
+      } catch (error) {
+        lastError = error
+        warnings.push(`${posix.join(root.path, root.lockfile)}: NOT AUDITED, ${(error as Error).message}`)
+        return
+      }
+      audited++
+      warnings.push(...graph.warnings.map((w) => (root.path === '.' ? w : `${root.path}: ${w}`)))
+      result.roots.push({
+        path: root.path,
+        pm: root.pm,
+        packages: graph.nodes.size,
+        workspaces: graph.importers.map((i) => ({
+          path: i.path,
+          scripts: Object.keys(root.manifests.get(i.path)?.scripts ?? {}).filter((s) => CHECKS.test(s)),
+        })),
+      })
+      const [vulnerabilities, outdated] = await Promise.all([
+        findVulnerabilities(graph, root.path, isPublic, warnings),
+        findOutdated(graph, root.path, isPublic, warnings),
+      ])
+      result.vulnerabilities.push(...vulnerabilities)
+      result.outdated.push(...outdated)
+    }),
+  )
+  if (!audited) throw lastError
+  result.roots.sort((a, b) => a.path.localeCompare(b.path))
+  result.vulnerabilities.sort(
+    (a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || a.name.localeCompare(b.name) || a.root.localeCompare(b.root),
+  )
+  result.outdated.sort((a, b) => a.name.localeCompare(b.name) || a.root.localeCompare(b.root))
+  return result
+}
+
+/** Shortest dependency chain from each workspace to every package it pulls in. */
+export function traceUsage(graph: LockGraph) {
+  return graph.importers.map((importer) => {
+    const parents = new Map<string, { from: string | null; dev: boolean }>()
+    // Production first, so a package reached both ways counts as production.
+    for (const dev of [false, true]) {
+      let level = importer.deps.filter((d) => d.dev === dev && !parents.has(d.id)).map((d) => d.id)
+      for (const id of level) parents.set(id, { from: null, dev })
+      while (level.length) {
+        const next: string[] = []
+        for (const id of level) {
+          for (const dep of graph.nodes.get(id)?.deps ?? []) {
+            if (parents.has(dep)) continue
+            parents.set(dep, { from: id, dev })
+            next.push(dep)
+          }
+        }
+        level = next
+      }
+    }
+    const pathTo = (id: string) => {
+      const path: string[] = []
+      for (let at: string | null = id; at !== null; at = parents.get(at)!.from) path.unshift(graph.nodes.get(at)!.name)
+      return path
+    }
+    return { workspace: importer.path, parents, pathTo }
+  })
+}
+
+const isBreaking = (from: string, to: string) => !semver.satisfies(to, `^${from}`)
+const isVulnerable = (version: string, advisories: Advisory[]) =>
+  advisories.some((a) => semver.satisfies(version, a.vulnerable_versions, { includePrerelease: true }))
+const stableVersions = (packument: Packument) =>
+  Object.keys(packument.versions).filter((v) => !semver.prerelease(v)).sort(semver.compare)
+
+async function findVulnerabilities(
+  graph: LockGraph, root: string, isPublic: (name: string) => boolean, warnings: string[],
+): Promise<Vulnerability[]> {
+  const versions = new Map<string, Set<string>>()
+  for (const { name, version } of graph.nodes.values()) {
+    if (!semver.valid(version) || !isPublic(name)) continue
+    versions.set(name, (versions.get(name) ?? new Set()).add(version))
+  }
+  const advisories = await fetchAdvisories(versions)
+  const usage = traceUsage(graph)
+
+  const affected = [...advisories].flatMap(([name, all]) =>
+    [...(versions.get(name) ?? [])].filter((v) => isVulnerable(v, all)).map((version) => ({ name, version, all })),
+  )
+  return Promise.all(
+    affected.map(async ({ name, version, all }) => {
+      const hits = all.filter((a) => isVulnerable(version, [a]))
+        .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity))
+      let fix: string | null = null
+      try {
+        fix = stableVersions(await fetchPackument(name)).find((v) => semver.gt(v, version) && !isVulnerable(v, all)) ?? null
+      } catch (error) {
+        warnings.push(`${name}: fix version unknown, ${(error as Error).message}`)
+      }
+      const ids = [...graph.nodes].filter(([, n]) => n.name === name && n.version === version).map(([id]) => id)
+      const usedBy = usage.flatMap(({ workspace, parents, pathTo }) => {
+        const reached = ids.filter((id) => parents.has(id))
+        const id = reached.find((i) => !parents.get(i)!.dev) ?? reached[0]
+        return id ? [{ workspace, dev: parents.get(id)!.dev, path: pathTo(id) }] : []
+      })
+      return {
+        root, name, version, severity: hits[0]!.severity,
+        advisories: hits.map(({ title, url, severity }) => ({ title, url, severity })),
+        fix, fixIsBreaking: fix !== null && isBreaking(version, fix), usedBy,
+      }
+    }),
+  )
+}
+
+export function compareVersions(current: string, packument: Packument) {
+  const latest = packument['dist-tags'].latest
+  if (!latest) return null
+  const compatible = stableVersions(packument)
+    .filter((v) => !packument.versions[v]!.deprecated && semver.gt(v, current) && semver.lte(v, latest) && !isBreaking(current, v))
+    .at(-1) ?? null
+  // A 0.x minor release may break, so it counts as major.
+  const bump: Bump | null = !semver.gt(latest, current) ? null
+    : isBreaking(current, latest) ? 'major'
+    : semver.diff(current, latest) === 'patch' ? 'patch' : 'minor'
+  const flag = packument.versions[current]?.deprecated
+  return { latest, compatible, bump, deprecated: flag ? String(flag) : null }
+}
+
+async function findOutdated(
+  graph: LockGraph, root: string, isPublic: (name: string) => boolean, warnings: string[],
+): Promise<Outdated[]> {
+  const direct = new Map<string, { name: string; current: string; dev: boolean; workspaces: string[] }>()
+  for (const importer of graph.importers) {
+    for (const dep of importer.deps) {
+      const node = graph.nodes.get(dep.id)!
+      if (!semver.valid(node.version)) continue
+      if (!isPublic(node.name)) {
+        warnings.push(`${node.name}: private registry, not checked`)
+        continue
+      }
+      const key = `${node.name}@${node.version}`
+      const entry = direct.get(key) ?? { name: node.name, current: node.version, dev: true, workspaces: [] }
+      entry.dev &&= dep.dev
+      if (!entry.workspaces.includes(importer.path)) entry.workspaces.push(importer.path)
+      direct.set(key, entry)
+    }
+  }
+  const checked = await Promise.all(
+    [...direct.values()].map(async (dep): Promise<Outdated | null> => {
+      try {
+        const cmp = compareVersions(dep.current, await fetchPackument(dep.name))
+        if (!cmp || (!cmp.bump && !cmp.deprecated)) return null
+        return { root, ...dep, ...cmp, bump: cmp.bump ?? 'patch' }
+      } catch (error) {
+        warnings.push(`${dep.name}: latest version unknown, ${(error as Error).message}`)
+        return null
+      }
+    }),
+  )
+  return checked.filter((o) => o !== null)
+}

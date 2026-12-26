@@ -1,0 +1,96 @@
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, posix } from 'node:path'
+import { promisify } from 'node:util'
+import { parseNpmLock } from './lockfile/npm.ts'
+import { parsePnpmLock } from './lockfile/pnpm.ts'
+import type { LockGraph, Manifest } from './lockfile/types.ts'
+import { parseYarnLock } from './lockfile/yarn.ts'
+
+const exec = promisify(execFile)
+
+export type PackageManager = 'pnpm' | 'npm' | 'yarn'
+const LOCKFILES: Record<string, PackageManager> = {
+  'pnpm-lock.yaml': 'pnpm',
+  'yarn.lock': 'yarn',
+  'package-lock.json': 'npm',
+}
+
+/** One installable unit: a folder with a lockfile. A repo usually has one, sometimes several. */
+export interface Root {
+  path: string
+  pm: PackageManager
+  lockfile: string
+  /** package.json files that belong to this lockfile, keyed by path relative to the root. */
+  manifests: Map<string, Manifest>
+}
+
+export interface Detected {
+  roots: Root[]
+  warnings: string[]
+  /** npm scopes served by a private registry. */
+  privateScopes: Set<string>
+}
+
+/** Tracked and new files, without anything ignored by git (node_modules, build output). */
+async function listFiles(dir: string): Promise<string[]> {
+  const { stdout } = await exec('git', ['ls-files', '-z', '-co', '--exclude-standard'], { cwd: dir, maxBuffer: 256 * 1024 * 1024 })
+  return [...new Set(stdout.split('\0'))].filter((f) => f && !f.split('/').includes('node_modules') && existsSync(join(dir, f)))
+}
+
+export async function detect(dir: string): Promise<Detected> {
+  const files = await listFiles(dir)
+  const warnings: string[] = []
+  const byDir = new Map<string, string[]>()
+  for (const file of files) {
+    const base = posix.basename(file)
+    if (base in LOCKFILES) byDir.set(posix.dirname(file), [...(byDir.get(posix.dirname(file)) ?? []), base])
+    if (base === 'bun.lock' || base === 'bun.lockb') warnings.push(`${file}: Bun is not supported yet`)
+  }
+
+  const manifests = new Map<string, Manifest>()
+  for (const file of files.filter((f) => posix.basename(f) === 'package.json')) {
+    try {
+      manifests.set(posix.dirname(file), JSON.parse(await readFile(join(dir, file), 'utf8')) as Manifest)
+    } catch (error) {
+      warnings.push(`${file}: cannot be read (${(error as Error).message})`)
+    }
+  }
+
+  const roots = new Map<string, Root>()
+  for (const [path, locks] of [...byDir].sort(([a], [b]) => a.localeCompare(b))) {
+    const declared = manifests.get(path)?.packageManager?.split('@')[0]
+    const lockfile = locks.find((l) => LOCKFILES[l] === declared) ?? Object.keys(LOCKFILES).find((l) => locks.includes(l))!
+    if (locks.length > 1) warnings.push(`${path}: several lockfiles (${locks.join(', ')}), using ${lockfile}`)
+    roots.set(path, { path, pm: LOCKFILES[lockfile]!, lockfile, manifests: new Map() })
+  }
+  for (const [path, manifest] of manifests) {
+    let owner = path
+    while (!roots.has(owner) && owner !== '.') owner = posix.dirname(owner)
+    const root = roots.get(owner)
+    if (root) root.manifests.set(posix.relative(owner, path) || '.', manifest)
+    else if (hasDeps(manifest)) warnings.push(`${posix.join(path, 'package.json')}: no lockfile, not audited`)
+  }
+
+  const privateScopes = new Set<string>()
+  for (const file of files.filter((f) => posix.basename(f) === '.npmrc')) {
+    for (const match of (await readFile(join(dir, file), 'utf8')).matchAll(/^\s*(@[^:\s]+):registry\s*=\s*(\S+)/gm)) {
+      if (!match[2]!.includes('registry.npmjs.org')) privateScopes.add(match[1]!)
+    }
+  }
+  return { roots: [...roots.values()], warnings, privateScopes }
+}
+
+const hasDeps = (m: Manifest) =>
+  Object.keys({ ...m.dependencies, ...m.devDependencies, ...m.optionalDependencies }).length > 0
+
+export async function readGraph(dir: string, root: Root): Promise<LockGraph> {
+  const text = await readFile(join(dir, root.path, root.lockfile), 'utf8')
+  const graph = root.pm === 'pnpm' ? parsePnpmLock(text) : root.pm === 'npm' ? parseNpmLock(text) : parseYarnLock(text, root.manifests)
+  const covered = new Set(graph.importers.map((i) => i.path))
+  for (const [path, manifest] of root.manifests) {
+    if (!covered.has(path) && hasDeps(manifest)) graph.warnings.push(`${path}/package.json is not part of ${root.lockfile}, not audited`)
+  }
+  return graph
+}
