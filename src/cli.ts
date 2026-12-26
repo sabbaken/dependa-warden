@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { parseArgs, styleText } from 'node:util'
+import { updateIndex } from './contents.ts'
 import { describeRoots, detect } from './detect.ts'
 import { openFile } from './open.ts'
 import { describeSource, summarize } from './report.ts'
 import { runAudit, type ProjectRun } from './run.ts'
-import { addProject, KEEP_DAYS, lastFailure, latestPage, latestReport, loadProjects, removeOldReports, removeProjects, short, type Project } from './store.ts'
+import { addProject, HOME, KEEP_DAYS, lastFailure, latestPage, latestReport, loadProjects, removeOldReports, removeProjects, short, type Project } from './store.ts'
 
 const HELP = `upgrader: audit dependencies across your Node.js projects
 
@@ -27,7 +29,9 @@ that may break. It is never merged for you.
 An audit gets the latest default branch from the remote "origin" and checks that,
 not the files in your folder. Your folder and branches are not changed.
 It writes one HTML page for all its projects and opens it in the browser;
---no-open only prints its path. Reports older than ${KEEP_DAYS} days are deleted at every start.
+--no-open only prints its path. The arrow at the top left of a report leads to
+${short(join(HOME, 'reports', 'index.html'))}, a list of all reports that you can bookmark.
+Reports older than ${KEEP_DAYS} days are deleted at every start.
 `
 
 async function add(folders: string[]) {
@@ -88,6 +92,8 @@ async function pick(names: string[]): Promise<Project[]> {
 async function main([command, ...args]: string[]) {
   // Before the interface opens, because nothing may be printed while it is open.
   await removeOldReports().catch((error: Error) => console.error(styleText('yellow', `Warning: old reports not deleted: ${error.message}`)))
+  // Drops the deleted reports from the contents page.
+  await updateIndex().catch((error: Error) => console.error(styleText('yellow', `Warning: list of reports not updated: ${error.message}`)))
   switch (command) {
     case undefined:
       if (!process.stdin.isTTY || !process.stdout.isTTY) return console.log(HELP)

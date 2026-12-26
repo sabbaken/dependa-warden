@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { BUMPS, SEVERITIES, type Bump, type Severity } from './audit.ts'
 import { checkLabel } from './fix/checks.ts'
 import type { FixOutcome, Goal } from './fix/types.ts'
-import { projectStatus, type Status } from './report.ts'
+import { countBy, projectStatus, type Status } from './report.ts'
 import type { ProjectRun } from './run.ts'
 
 /** What an update after the audit did to a project. The default branch stays as it was until the pull request is merged. */
@@ -74,29 +75,80 @@ export function pageUpdate(run: ProjectRun, outcome: FixOutcome): PageUpdate | n
 export const embedJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
 
 const asset = (name: string) => readFile(new URL(`./page/${name}`, import.meta.url), 'utf8')
+/** The shared part and the script of one page as one classic script: the imports and exports are only for the type checker. */
+const script = async (name: string) =>
+  (await Promise.all([asset('common.js'), asset(name)])).join('\n').replace(/^import .*$/gm, '').replace(/^export /gm, '')
 const hash = (text: string) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`
 
 /** One self-contained page. The policy allows only our own script and style, and no network. */
-export async function renderPage(date: string, runs: ProjectRun[], outcomes: Outcomes = new Map()): Promise<string> {
-  const [script, style] = await Promise.all([asset('client.js'), asset('style.css')])
-  const data: PageData = { date, projects: runs.map((run) => ({ ...run, status: projectStatus(run), updates: (outcomes.get(run.project.name) ?? []).flatMap((o) => pageUpdate(run, o) ?? []) })) }
+async function renderHtml(title: string, scriptName: string, data: unknown, noscript: string): Promise<string> {
+  const [code, style] = await Promise.all([script(scriptName), asset('style.css')])
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(code)}; style-src ${hash(style)}; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<title>Dependency audit</title>
+<title>${title}</title>
 <link rel="icon" href="data:,">
 <style>${style}</style>
 </head>
 <body>
-<noscript>This report needs JavaScript. The same data is in the Markdown and JSON files in the project folders next to this file.</noscript>
-<script type="application/json" id="data">${embedJson(data)}</script>
-<script>${script}</script>
+<noscript>${noscript}</noscript>
+${DATA_START}${embedJson(data)}</script>
+<script>${code}</script>
 </body>
 </html>
 `
 }
+
+const DATA_START = '<script type="application/json" id="data">'
+
+/** The page of one run. */
+export async function renderPage(date: string, runs: ProjectRun[], outcomes: Outcomes = new Map()): Promise<string> {
+  const data: PageData = { date, projects: runs.map((run) => ({ ...run, status: projectStatus(run), updates: (outcomes.get(run.project.name) ?? []).flatMap((o) => pageUpdate(run, o) ?? []) })) }
+  return renderHtml('Dependency audit', 'client.js', data, 'This report needs JavaScript. The same data is in the Markdown and JSON files in the project folders next to this file.')
+}
+
+/** What the script of the contents page receives, the newest report first. */
+export interface IndexData { reports: IndexReport[] }
+export interface IndexReport {
+  /** Name of the page, in the same folder. */
+  file: string
+  date: string
+  /** null if the page cannot be read. */
+  projects: IndexProject[] | null
+}
+export interface IndexProject {
+  name: string
+  status: Status
+  /** Findings by level, as in the report; null if the audit failed. */
+  vulnerable: Partial<Record<Severity, number>> | null
+  outdated: Partial<Record<Bump, number>> | null
+  /** Addresses of the pull requests. */
+  pulls: string[]
+}
+
+/** What the contents page needs from a saved page. Reads the page itself, so that no second file can disagree with it. */
+export function summarizePage(html: string): IndexProject[] | null {
+  try {
+    const start = html.indexOf(DATA_START) + DATA_START.length
+    const data = JSON.parse(html.slice(start, html.indexOf('</script>', start))) as PageData
+    return data.projects.map((run) => ({
+      name: run.project.name,
+      status: run.status,
+      vulnerable: run.ok ? Object.fromEntries(countBy(run.result.vulnerabilities.map((v) => v.severity), SEVERITIES)) : null,
+      outdated: run.ok ? Object.fromEntries(countBy(run.result.outdated.filter((o) => o.latest !== o.current).map((o) => o.bump), BUMPS)) : null,
+      // Pages from earlier versions have no updates.
+      pulls: [...new Set((run.updates ?? []).flatMap((u) => u.url ?? []))],
+    }))
+  } catch {
+    return null
+  }
+}
+
+/** The contents page: links to all reports. */
+export const renderIndex = (data: IndexData) =>
+  renderHtml('Reports - Dependency audit', 'index.js', data, 'This page needs JavaScript. The reports are the HTML files next to this file.')

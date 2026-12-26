@@ -31,6 +31,10 @@ p { margin: 0 0 6px; }
 
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; padding: 10px 24px 0; background: var(--soft); border-bottom: 1px solid var(--line); }
 .title { font-weight: 600; }
+.title:last-child { padding-bottom: 10px; }
+.back { display: inline-grid; place-items: center; width: 28px; height: 28px; margin: -4px 4px -4px -8px; border-radius: 5px; color: var(--dim); vertical-align: middle; }
+.back:hover { background: var(--line); color: var(--text); }
+.back .icon { width: 20px; height: 20px; margin: 0; }
 nav { display: flex; gap: 20px; }
 nav a { padding: 6px 0 8px; color: var(--dim); text-decoration: none; border-bottom: 3px solid transparent; }
 /* Keeps room for the bold text, so the tabs do not move when another one is selected. */
@@ -38,7 +42,8 @@ nav .label { display: inline-grid; }
 nav .label::after { content: attr(data-text); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 nav a:hover { color: var(--text); }
 nav a[aria-current] { color: var(--text); font-weight: 600; border-color: var(--link); }
-time { margin-left: auto; color: var(--dim); }
+time { color: var(--dim); }
+header time { margin-left: auto; }
 main { max-width: 1400px; margin: 0 auto; padding: 24px 24px 64px; }
 noscript { display: block; padding: 24px; }
 
@@ -81,6 +86,14 @@ td.long { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .matrix .zero { color: var(--dim); font-weight: 400; }
 .matrix .error { white-space: normal; overflow-wrap: anywhere; background: var(--critical-bg); color: var(--critical); }
 .matrix [colspan='5'], .matrix [colspan='3'] { text-align: center; }
+
+.reports { margin-top: 8px; }
+.reports table { width: 100%; }
+.reports td { padding: 8px 20px 8px 0; }
+.reports td:first-child a { white-space: nowrap; }
+.reports time { display: block; font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 200px; color: var(--dim); }
+.chips a.tag { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; margin: 16px 0 12px; }
 .filters label { color: var(--dim); min-width: 0; }
@@ -144,7 +157,7 @@ a.tag:hover { text-decoration: underline; }
 
 @media (max-width: 760px) {
   header { padding: 10px 14px 0; }
-  time { display: none; }
+  header time { display: none; }
   .title { width: 100%; }
   main { padding: 18px 14px 48px; }
   .list summary, .list.alone summary, .list.updated summary, .list.updated.alone summary { grid-template-columns: 14px 108px minmax(0, 1fr); }

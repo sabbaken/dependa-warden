@@ -1,4 +1,5 @@
 import type { AuditResult } from './audit.ts'
+import { updateIndex } from './contents.ts'
 import { renderPage, type Outcomes } from './html.ts'
 import { auditLatest } from './latest.ts'
 import { savePage, saveFailure, saveReport, type Project } from './store.ts'
@@ -42,13 +43,20 @@ export async function runAudit(
   )
   signal?.throwIfAborted()
   try {
-    return { date, projects: runs, page: await savePage(date, await renderPage(date, runs)) }
+    return { date, projects: runs, page: await writePage(date, await renderPage(date, runs)) }
   } catch (error) {
     return { date, projects: runs, page: null, pageError: (error as Error).message }
   }
 }
 
+async function writePage(date: string, html: string): Promise<string> {
+  const page = await savePage(date, html)
+  // The report itself is saved. The next start writes the contents page again, and warns if that fails.
+  await updateIndex().catch(() => {})
+  return page
+}
+
 /** Writes the page of the run again, with what the update has done so far. */
 export async function updatePage({ date, projects }: AuditRun, outcomes: Outcomes): Promise<string> {
-  return savePage(date, await renderPage(date, projects, outcomes))
+  return writePage(date, await renderPage(date, projects, outcomes))
 }

@@ -3,15 +3,17 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { Script } from 'node:vm'
 import type { AuditResult, Vulnerability } from '../src/audit.ts'
 import type { FixOutcome, FixReport } from '../src/fix/types.ts'
-import type { PageData } from '../src/html.ts'
+import type { IndexData, PageData } from '../src/html.ts'
 import type { Project } from '../src/store.ts'
 
 const home = await mkdtemp(join(tmpdir(), 'upgrader-'))
 process.env.UPGRADER_HOME = home
 after(() => rm(home, { recursive: true }))
 // Loaded only now, because the store reads UPGRADER_HOME on import.
+const { updateIndex } = await import('../src/contents.ts')
 const { embedJson, pageUpdate, renderPage } = await import('../src/html.ts')
 const { projectStatus } = await import('../src/report.ts')
 const { fetchPackument } = await import('../src/registry.ts')
@@ -168,4 +170,46 @@ test('a dependency counts as upgraded only if every workspace moved', () => {
     ({ root: '.', name, from: '1.0.0', to, latest: '2.0.0', bump: 'major' as const, dev: false, workspaces })
   const outcome = opened({ upgrade: { upgraded: [moved('all', '2.0.0', ['.']), moved('all', '1.5.0', ['web']), moved('half', '2.0.0', ['.'])], behind: [] } })
   assert.deepEqual(pageUpdate(run, { ...outcome, goal: 'latest' })!.upgraded, [['2.0.0', '1.5.0'], null, null])
+})
+
+const readIndex = async () => {
+  const html = await readFile(join(home, 'reports', 'index.html'), 'utf8')
+  return JSON.parse(html.match(/<script type="application\/json" id="data">(.*?)<\/script>/s)![1]!) as IndexData
+}
+
+test('the contents page lists every report, the newest first, and follows updates and deletions', async () => {
+  const hostile = '</script><b>'
+  const run = await runAudit([project('a'), project(hostile), project('broken')], undefined, async ({ name }) => {
+    if (name === 'broken') throw new Error('no lockfile')
+    return result(name, { vulnerabilities: name === 'a' ? [vulnerable('x', '1.0.0', 'x')] : [] })
+  })
+  const file = run.page!.split('/').at(-1)!
+  const listed = async () => (await readIndex()).reports.find((r) => r.file === file)
+  const entry = await listed()
+  assert.equal(entry?.date, run.date)
+  assert.deepEqual(entry?.projects, [
+    { name: 'a', status: 'vulnerable', vulnerable: { high: 1 }, outdated: {}, pulls: [] },
+    { name: hostile, status: 'clean', vulnerable: {}, outdated: {}, pulls: [] },
+    { name: 'broken', status: 'failed', vulnerable: null, outdated: null, pulls: [] },
+  ])
+  const files = (await readIndex()).reports.map((r) => r.file)
+  assert.deepEqual(files, files.toSorted().reverse())
+
+  await updatePage(run, new Map([['a', [opened({})]]]))
+  assert.deepEqual((await listed())?.projects?.[0]?.pulls, ['https://github.com/acme/a/pull/1'])
+  await writeFile(run.page!, 'damaged')
+  await updateIndex()
+  assert.equal((await listed())?.projects, null)
+  await rm(run.page!)
+  await updateIndex()
+  assert.equal(await listed(), undefined)
+  assert.ok((await latestPage())?.endsWith('-audit.html'))
+})
+
+test('page scripts are valid classic scripts', async () => {
+  await updateIndex()
+  for (const html of [await renderPage('2026-01-02T03:04:05.678Z', []), await readFile(join(home, 'reports', 'index.html'), 'utf8')]) {
+    const code = html.match(/<script>(.*?)<\/script>/s)![1]!
+    assert.doesNotThrow(() => new Script(code))
+  }
 })

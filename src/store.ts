@@ -56,6 +56,8 @@ export async function removeProjects(names: string[]) {
 }
 
 export const stamp = (date: string) => date.replace(/[:.]/g, '-')
+/** The date at the start of a file name made with `stamp`. */
+export const stampDate = (name: string) => name.slice(0, 24).replace(/T(\d\d)-(\d\d)-(\d\d)-/, 'T$1:$2:$3.')
 
 /** Writes a Markdown report for agents, and JSON for tools. Returns the Markdown path. */
 export async function saveReport(result: AuditResult): Promise<string> {
@@ -97,23 +99,38 @@ export async function lastFailure({ name, path }: Project): Promise<Failure | nu
   return failure.project.path === path ? failure : null
 }
 
-/** Writes the HTML page of a whole run beside the project folders, over an earlier page of the same run. Returns its path. */
-export async function savePage(date: string, html: string): Promise<string> {
-  const file = join(HOME, 'reports', `${stamp(date)}-audit.html`)
+async function writeReportFile(name: string, html: string): Promise<string> {
+  const file = join(HOME, 'reports', name)
   await mkdir(join(HOME, 'reports'), { recursive: true })
-  await writeFile(`${file}.tmp`, html)
-  await rename(`${file}.tmp`, file)
+  // Two runs may write at the same time.
+  const draft = `${file}.${process.pid}.tmp`
+  await writeFile(draft, html)
+  await rename(draft, file)
   return file
 }
 
+/** Writes the HTML page of a whole run beside the project folders, over an earlier page of the same run. Returns its path. */
+export const savePage = (date: string, html: string) => writeReportFile(`${stamp(date)}-audit.html`, html)
+
+/** The contents page. Its name never changes, so it can be bookmarked. */
+export const saveIndex = (html: string) => writeReportFile('index.html', html)
+
+/** Names of the HTML pages of all runs, the newest first. */
+export async function listPages(): Promise<string[]> {
+  const entries = await readdir(join(HOME, 'reports'), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  return entries.filter((e) => e.isFile() && PAGE.test(e.name)).map((e) => e.name).sort().reverse()
+}
+
 export async function latestPage(): Promise<string | null> {
-  const dir = join(HOME, 'reports')
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
-  const last = entries.filter((e) => e.isFile() && /^\d{4}-.*-audit\.html$/.test(e.name)).map((e) => e.name).sort().at(-1)
-  return last ? join(dir, last) : null
+  const [last] = await listPages().catch(() => [])
+  return last ? join(HOME, 'reports', last) : null
 }
 
 export const KEEP_DAYS = 7
+const PAGE = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-audit\.html$/
 const REPORT = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-(audit\.(html|md|json)|failed\.json)$/
 
 /** Deletes audit reports, pages and failures older than KEEP_DAYS, by the date in their names. Leaves all other files. */
