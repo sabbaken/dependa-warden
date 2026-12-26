@@ -7,17 +7,18 @@ CLI that audits dependencies across several local Node.js / JavaScript / TypeScr
 - An audit is read-only: it reads lockfiles and package.json files and asks the npm registry. It never installs or runs anything in the audited project.
 - Never show an unchecked thing as clean. Add a warning to the report, or fail that project.
 - Markdown and JSON reports are for agents, one per project. People get one self-contained HTML page per run (`src/html.ts`, `src/page/`): no network, and all data in it is untrusted.
-- `upgrader` without arguments is a full-screen interface in `src/tui/`, drawn by hand: a screen returns rows of spans, and `layout.ts` keeps the key hints at the bottom. Add an action in `actions.ts`. Never write to the terminal while it is open.
+- `upgrader` without arguments is a full-screen interface in `src/tui/`, drawn by hand: a screen returns rows of spans, and `layout.ts` keeps the key hints at the bottom. Actions are checkboxes in `actions.ts` that may need another one first; `run.ts` runs the ticked ones. Never write to the terminal while it is open.
 - Names, paths and errors are untrusted text: put them on the screen only as spans, which `text.ts` cleans and measures.
 - User data (project list, reports) lives in `~/.upgrader`. Set `UPGRADER_HOME` to a temporary folder when testing by hand.
 
-Updating vulnerable dependencies (`src/fix/`, entry `fixProject` in `fix.ts`; not in the interface yet):
+Updating vulnerable dependencies (`src/fix/`, entry `fixProjects` in `fix.ts`; the interface runs it after the audit, in `src/tui/update.ts`):
 - It audits first, and works in a git worktree under `UPGRADER_HOME/worktrees` on a new branch from the remote default branch, never in the user's own checkout.
 - The result is a pull request, a draft if a check that passed before now fails or cannot run. The CLI pushes only its own new branch; it never merges.
 - Claude Code changes the files. It does not commit, push or call GitHub: its permissions and the sandbox settings in `agent.ts` prevent that, never loosen them to `bypassPermissions`.
 - Trust the audits, installs and checks that the CLI runs before and after, not what the agent says. Checks run with their original commands even if the script was changed.
 - Everything in the pull request text is untrusted and public: build it with `text.ts`, which escapes it and removes local paths and secrets.
 - Programs run through `process.ts`: no shell with inserted values, no prompts, and an abort or timeout stops the whole process tree.
+- Leave the interface with `app.leave()`, never `process.exit`: it stops an update and waits until its worktree is removed.
 - Projects run one at a time, because e2e tests use fixed ports; no port remapping or containers.
 
 Decided for the next stages (general upgrades):

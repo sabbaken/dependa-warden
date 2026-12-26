@@ -1,11 +1,24 @@
+import { fixProjects } from '../fix/fix.ts'
 import { openFile } from '../open.ts'
 import { runAudit } from '../run.ts'
 import { App } from './app.ts'
 import { openTerminal } from './terminal.ts'
 
+/** How long a cleanup may take after a signal. Whoever sent it, such as a closing terminal window, does not wait forever. */
+const PATIENCE = 8000
+
 export function startTui() {
-  const terminal = openTerminal((key) => app.press(key), () => app.changed())
-  // process.exit also drops requests still running; the terminal is restored on the way out.
-  const app = new App({ size: terminal.size, draw: terminal.draw, quit: () => process.exit(0), runAudit, openFile })
+  const terminal = openTerminal((key) => app.press(key), () => app.changed(), (code) => {
+    if (!app.leaving) setTimeout(() => app.quitNow(code), PATIENCE)
+    void app.leave(code)
+  })
+  const app = new App({
+    size: terminal.size, draw: terminal.draw, runAudit, fixProjects, openFile,
+    quit(code, lines) {
+      terminal.close()
+      if (lines.length) console.log(lines.join('\n'))
+      process.exit(code) // also drops requests still running
+    },
+  })
   app.changed()
 }

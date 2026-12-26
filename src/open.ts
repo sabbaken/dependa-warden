@@ -13,8 +13,13 @@ async function macArgs(path: string): Promise<string[]> {
   return [path]
 }
 
-/** Opens an HTML file in the default browser. Resolves to false if that did not work; never throws. */
+/** A file, or a page on GitHub. Other addresses are refused, because they come from the output of other programs. */
+export const canOpen = (target: string) =>
+  !/^[a-z][a-z\d+.-]+:/i.test(target) || /^https:\/\/github\.com\/[\w./-]+$/.test(target)
+
+/** Opens an HTML file or a GitHub page in the default browser. Resolves to false if that did not work; never throws. */
 export async function openFile(path: string): Promise<boolean> {
+  if (!canOpen(path)) return false
   const [command, args] =
     process.platform === 'darwin' ? ['open', await macArgs(path)] as const
     : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', path]] as const

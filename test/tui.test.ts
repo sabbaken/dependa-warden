@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { after, test } from 'node:test'
-import type { AuditResult } from '../src/audit.ts'
+import type { AuditResult, Vulnerability } from '../src/audit.ts'
+import type { FixOptions } from '../src/fix/fix.ts'
+import type { FixOutcome, FixReport, Step } from '../src/fix/types.ts'
+import type { ProjectRun } from '../src/run.ts'
 import type { Host } from '../src/tui/app.ts'
 import type { Key } from '../src/tui/keys.ts'
 
@@ -12,11 +15,14 @@ const home = await mkdtemp(join(tmpdir(), 'upgrader-'))
 process.env.UPGRADER_HOME = home
 after(() => rm(home, { recursive: true }))
 // Loaded only now, because the store reads UPGRADER_HOME on import.
+const { canOpen } = await import('../src/open.ts')
+const { ACTIONS, toggleAction } = await import('../src/tui/actions.ts')
 const { App } = await import('../src/tui/app.ts')
 const { edit, field, fieldView, pastedPath } = await import('../src/tui/field.ts')
 const { readKeys, shortcut } = await import('../src/tui/keys.ts')
 const { footer, frame } = await import('../src/tui/layout.ts')
 const { move, scrolled, scrollTo, toggle, toggleAll, triState } = await import('../src/tui/list.ts')
+const { duration, outcomeView, skipReason } = await import('../src/tui/outcome.ts')
 const { lastAudit } = await import('../src/tui/status.ts')
 const { clean, cut, fit, lineWidth, pad, width, wrap } = await import('../src/tui/text.ts')
 
@@ -126,10 +132,11 @@ test('a saved audit that cannot be trusted is never shown as clean', async () =>
 /** The whole interface on a fake terminal. */
 async function start(host: Partial<Host> = {}) {
   await writeFile(join(home, 'projects.json'), JSON.stringify(['a', 'b', 'c'].map((name) => ({ name, path: `/p/${name}` }))))
-  const calls = { quit: 0, opened: [] as string[] }
+  const calls = { quit: 0, printed: [] as string[], opened: [] as string[] }
+  const size = { columns: 100, rows: 24 }
   const app = new App({
-    size: () => ({ columns: 100, rows: 24 }), draw() {}, quit() { calls.quit++ },
-    runAudit: async () => { throw new Error('not expected') }, openFile: async (path) => { calls.opened.push(path); return true }, ...host,
+    size: () => size, draw() {}, quit(_code, lines) { calls.quit++; calls.printed = lines },
+    runAudit: async () => { throw new Error('not expected') }, fixProjects: async () => { throw new Error('not expected') }, openFile: async (path) => { calls.opened.push(path); return true }, ...host,
   })
   const screen = () => plain(app.frame().lines).join('\n')
   const until = async (text: string) => {
@@ -139,7 +146,7 @@ async function start(host: Partial<Host> = {}) {
     }
   }
   await until('not audited yet')
-  return { calls, screen, until, press: (...names: string[]) => names.forEach((n) => app.press(key(n))) }
+  return { app, size, calls, screen, until, press: (...names: string[]) => names.forEach((n) => app.press(key(n))) }
 }
 
 test('choose projects, audit, see failures, go back with the selection kept', async () => {
@@ -161,6 +168,8 @@ test('choose projects, audit, see failures, go back with the selection kept', as
   t.press('enter')
   assert.match(t.screen(), /Selected projects: a, b/)
   t.press('enter')
+  assert.match(t.screen(), /Nothing is ticked/)
+  t.press('space', 'enter')
   assert.match(t.screen(), /1 of 2 finished/)
   assert.match(t.screen(), /✗ a +FAILED +no lockfile/)
   assert.match(t.screen(), /b +checking/)
@@ -187,8 +196,195 @@ test('stopping an audit aborts it and opens nothing', async () => {
       given!.addEventListener('abort', () => reject(given!.reason))
     }),
   })
-  t.press('a', 'enter', 'enter', 'escape', 'y')
+  t.press('a', 'enter', 'space', 'enter', 'escape', 'y')
   await t.until('Audit stopped. Reports saved for 0 of 3')
   assert.ok(signal!.aborted)
   assert.deepEqual(t.calls.opened, [])
+})
+
+const [auditAction, updateAction] = ACTIONS
+const vulnerable = (fix: string | null): Vulnerability =>
+  ({ root: '.', name: 'x', version: '1.0.0', severity: 'high', advisories: [], fix, fixIsBreaking: false, usedBy: [] })
+const okRun = (name: string, extra: Partial<AuditResult>): ProjectRun => ({ project: { name, path: `/p/${name}` }, ok: true, result: audited(name, extra), report: '' })
+const url = (n: number) => `https://github.com/acme/shop/pull/${n}`
+const report = (extra: Partial<FixReport> = {}): FixReport => ({
+  fixed: [{ root: '.', name: 'x', from: '1.0.0', to: ['1.0.1'], severity: 'high', advisories: [], direct: true, dev: false }],
+  remaining: [], alsoChanged: [], checks: [], summary: { codeChanges: [], reviewerNotes: [], notDone: [] }, draftReasons: [], reviewFirst: [], warnings: [], ...extra,
+})
+const project = { name: 'a', path: '/p/a' }
+
+test('updating is locked until the audit is ticked, and unticking the audit locks it again', () => {
+  assert.deepEqual([...toggleAction(new Set(), updateAction!)], [])
+  const both = toggleAction(toggleAction(new Set(), auditAction!), updateAction!)
+  assert.deepEqual([...both], ['audit', 'update'])
+  assert.deepEqual([...toggleAction(both, updateAction!)], ['audit'])
+  assert.deepEqual([...toggleAction(both, auditAction!)], [])
+})
+
+test('the action screen shows the lock in words and keeps the ticks', async () => {
+  const t = await start()
+  t.press('a', 'enter')
+  assert.match(t.screen(), /❯ \[ \] Audit dependencies/)
+  assert.match(t.screen(), /\[ \] Update vulnerable .*locked: tick the audit first/)
+  t.press('down', 'space')
+  assert.match(t.screen(), /✗ Locked: tick the audit first/)
+  t.press('up', 'space', 'down', 'space')
+  assert.match(t.screen(), /\[x\] Update vulnerable dependencies to safe versions\n/)
+  t.press('escape', 'enter')
+  assert.match(t.screen(), /\[x\] Audit[\s\S]*\[x\] Update/)
+  t.press('space')
+  assert.match(t.screen(), /\[ \] Audit[\s\S]*\[ \] Update.*locked/)
+  for (const [columns, rows] of [[80, 24], [60, 15], [40, 10], [40, 6]] as const) {
+    Object.assign(t.size, { columns, rows })
+    for (const name of ['down', 'up']) {
+      t.press(name)
+      assert.match(t.screen(), /❯ \[ \]/)
+      assert.match(t.screen().split('\n').slice(-2).join('\n'), /Space tick/)
+    }
+  }
+})
+
+test('only projects with a safe version are updated, and an incomplete audit is never fine', () => {
+  const word = (run: ProjectRun) => skipReason(run)?.word ?? null
+  assert.equal(word(okRun('a', { vulnerabilities: [vulnerable(null), vulnerable('2.0.0')], warnings: ['x'] })), null)
+  assert.equal(word(okRun('a', { vulnerabilities: [vulnerable(null)] })), 'NOT UPDATED: no safe version yet')
+  assert.equal(word(okRun('a', { warnings: ['x'] })), 'NOT UPDATED: audit incomplete')
+  assert.equal(word(okRun('a', {})), 'nothing to update')
+  assert.equal(word({ project, ok: false, error: 'x' }), 'NOT UPDATED: audit failed')
+})
+
+test('outcomes say what the user has to know', () => {
+  const remaining = [{ ...vulnerable(null), why: '', introduced: false }]
+  const text = (outcome: Record<string, unknown>) => {
+    const view = outcomeView({ project, log: '/log', ...outcome } as FixOutcome)
+    return [view.mark[0], view.word, view.url, ...view.lines].join('\n')
+  }
+  assert.equal(text({ status: 'opened', url: url(1), draft: false, report: report() }), `✓\npull request opened\n${url(1)}\nUpdated: x 1.0.0 → 1.0.1`)
+  const draft = report({ draftReasons: ['tests fail'], remaining, warnings: ['w'] })
+  assert.match(text({ status: 'opened', url: url(1), draft: true, report: draft }), /^!\nDRAFT[\s\S]*Not ready: tests fail[\s\S]*Still vulnerable: 1 package[\s\S]*1 warning: not everything/)
+  assert.match(text({ status: 'opened', url: url(1), draft: false, report: draft }), /^!\n.*NOT READY/)
+  assert.match(text({ status: 'existing', url: url(2) }), /earlier pull request is open\nhttps:/)
+  assert.match(text({ status: 'nothing', reason: 'no-vulnerabilities', message: '', remaining: [], warnings: ['w'] }), /^\?\nNOT UPDATED[\s\S]*not everything/)
+  assert.match(text({ status: 'nothing', reason: 'no-improvement', message: 'too risky', remaining, warnings: [] }), /^!\nNOT UPDATED\n\ntoo risky[\s\S]*Log: \/log/)
+  assert.match(text({ status: 'failed', step: 'verify', error: 'boom', worktree: '/w', branch: 'b' }), /^✗\nFAILED\n\nChecking the result: boom\n.*\/w\nLog: \/log/)
+  assert.deepEqual([999, 192_000, 3_720_000].map(duration), ['0s', '3m 12s', '1h 2m'])
+})
+
+test('only files and GitHub pages can be opened', () => {
+  for (const target of ['/a/b.html', 'C:\\a.html', url(1)]) assert.ok(canOpen(target), target)
+  for (const target of ['http://github.com/a', 'https://github.com.evil.test/a', 'https://x@github.com/a', 'https://evil.test/', 'file:///etc/passwd', 'javascript:alert(1)', `${url(1)}?a=1&calc`]) {
+    assert.ok(!canOpen(target), target)
+  }
+})
+
+/** The run screen in the middle of an update: "a" has a safe version, "b" too, the audit of "c" failed. */
+async function startUpdate() {
+  let options: Parameters<typeof import('../src/fix/fix.ts').fixProjects>[1] = {}
+  let queue: string[] = []
+  let end = { resolve: () => {}, reject: (_: unknown) => {} }
+  const names = ['a', 'b', 'c']
+  const t = await start({
+    runAudit: async (projects, onProgress) => {
+      const runs = projects.map((p): ProjectRun => (p.name === 'c' ? { project: p, ok: false, error: 'no lockfile' } : okRun(p.name, { vulnerabilities: [vulnerable('1.0.1')] })))
+      runs.forEach((r) => onProgress!(r))
+      return { date: '', projects: runs, page: '/reports/page.html' }
+    },
+    fixProjects: (projects, given) => {
+      queue = projects.map((p) => p.name)
+      options = given!
+      return new Promise((resolve, reject) => { end = { resolve: () => resolve([]), reject } })
+    },
+  })
+  t.press('a', 'enter', 'space', 'down', 'space', 'enter')
+  await t.until('Updating')
+  const find = (name: string) => ({ name: names.find((n) => n === name)!, path: `/p/${name}` })
+  return {
+    ...t, queue: () => queue, signal: () => (options as FixOptions).signal!,
+    step: (name: string, step: Step, detail = '', round?: number) => options!.onProgress!({ project: find(name), step, detail, ...(round ? { round } : {}) }),
+    outcome: (name: string, outcome: object) => options!.onOutcome!({ project: find(name), log: null, ...outcome } as FixOutcome),
+    finish: () => end.resolve(), abort: () => end.reject(options!.signal!.reason),
+  }
+}
+const footerOf = (screen: string) => screen.split('\n').slice(-2).join('\n')
+
+test('the update follows the audit, shows its progress and ends with pull requests', async () => {
+  const t = await startUpdate()
+  assert.deepEqual(t.queue(), ['a', 'b'])
+  t.step('a', 'agent', '$ npm update x', 2)
+  assert.match(t.screen(), /Updating a \(1 of 2\)/)
+  assert.match(t.screen(), /a +updating, 0s\n +Round 2: Claude Code is updating packages\n +\$ npm update x\n +· b +waiting\n +✗ c +NOT UPDATED: audit failed/)
+  assert.match(footerOf(t.screen()), /Esc stop.*q quit/)
+  t.outcome('a', { status: 'opened', url: url(1), draft: false, report: report() })
+  t.step('b', 'preflight')
+  assert.match(footerOf(t.screen()), /p open pull request /)
+  t.outcome('b', { status: 'existing', url: url(2) })
+  t.finish()
+  await t.until('Finished: 1 pull request opened, 1 already open, 1 not updated')
+  assert.match(footerOf(t.screen()), /p open pull requests   o open report   Esc back to projects   q quit/)
+  assert.deepEqual(t.calls.opened, ['/reports/page.html'])
+  t.press('p')
+  await t.until('GitHub is open')
+  assert.deepEqual(t.calls.opened.slice(1), [url(1), url(2)])
+  t.press('q')
+  assert.deepEqual(t.calls.printed, [`Pull request for a: ${url(1)}`])
+})
+
+test('the project in progress stays visible until the user scrolls away', async () => {
+  const t = await startUpdate()
+  Object.assign(t.size, { columns: 40, rows: 10 })
+  t.step('a', 'install')
+  t.outcome('a', { status: 'failed', step: 'install', error: 'long '.repeat(60), worktree: null, branch: null })
+  t.step('b', 'baseline', 'the detail')
+  assert.match(t.screen(), /the detail/)
+  t.press('home')
+  assert.doesNotMatch(t.screen(), /the detail/)
+  t.step('b', 'verify', 'the detail')
+  assert.doesNotMatch(t.screen(), /the detail/)
+  t.press('q', 'n')
+  assert.match(footerOf(t.screen()), /Esc stop/)
+})
+
+test('stopping an update waits for the cleanup and keeps the results on the screen', async () => {
+  const t = await startUpdate()
+  t.step('a', 'agent', 'x', 1)
+  t.press('escape')
+  assert.match(t.screen(), /Stop updating\? The unfinished work on a is discarded. Pull requests already opened stay/)
+  t.press('y')
+  assert.ok(t.signal().aborted)
+  assert.match(t.screen(), /Stopping… cleaning up a/)
+  assert.match(footerOf(t.screen()), /q quit after the cleanup/)
+  t.press('escape')
+  assert.match(t.screen(), /Stopping…/)
+  t.abort()
+  await t.until('Stopped: 0 pull requests opened, 3 not updated')
+  assert.match(t.screen(), /a +STOPPED[\s\S]*b +NOT STARTED/)
+  assert.equal(t.calls.quit, 0)
+})
+
+test('quitting waits for the cleanup and prints a pull request that still opened', async () => {
+  const t = await startUpdate()
+  t.step('a', 'publish')
+  t.press('q')
+  assert.match(t.screen(), /The pull request of a may still open/)
+  t.press('y')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(t.calls.quit, 0)
+  assert.match(footerOf(t.screen()), /Ctrl\+C quit now, without cleanup/)
+  t.outcome('a', { status: 'opened', url: url(1), draft: false, report: report() })
+  t.abort()
+  for (let i = 0; !t.calls.quit && i < 100; i++) await new Promise((r) => setTimeout(r, 5))
+  assert.equal(t.calls.quit, 1)
+  assert.deepEqual(t.calls.printed, [`Pull request for a: ${url(1)}`])
+})
+
+test('the second Ctrl+C does not wait', async () => {
+  const t = await startUpdate()
+  t.step('a', 'verify')
+  t.app.press(key('c', { ctrl: true }))
+  assert.ok(t.signal().aborted)
+  assert.equal(t.calls.quit, 0)
+  t.app.press(key('c', { ctrl: true }))
+  assert.equal(t.calls.quit, 1)
+  assert.match(t.calls.printed.join(), /may be left/)
+  t.abort()
 })

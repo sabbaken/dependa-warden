@@ -261,6 +261,25 @@ describe('fixing a project', { concurrency: 6 }, () => {
     assert.equal(called('npm').length, 0)
   })
 
+  test('a stop during the push does not hide what happened to the pull request', async () => {
+    const late = async (failing: boolean) => {
+      const made = makeProject({}, '() => { bump(); adapt(); return {} }')
+      if (failing) made.set('no-pr')
+      const abort = new AbortController()
+      // The fake "gh" is called only once the push is over.
+      const poll = setInterval(() => made.called('gh', 'pr', 'create').length && abort.abort(), 1)
+      const outcomes: FixOutcome[] = []
+      await assert.rejects(fixProjects([made.project, made.project], { signal: abort.signal, onOutcome: (o) => outcomes.push(o) }), { name: 'AbortError' })
+      clearInterval(poll)
+      assert.equal(outcomes.length, 1)
+      return { made, outcome: outcomes[0]! }
+    }
+    opened((await late(false)).outcome)
+    const { made, outcome } = await late(true)
+    assert.ok(outcome.status === 'failed' && outcome.step === 'publish' && outcome.worktree)
+    git(made.project.path, 'worktree', 'remove', '--force', outcome.worktree)
+  })
+
   test('aborting stops the whole process tree and cleans up', async () => {
     // The grandchild has its own process group, as the browsers of e2e tests do.
     const { project, branches, worktrees, started, assertUntouched } = makeProject({}, `async () => {

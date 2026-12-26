@@ -18,6 +18,10 @@ const HELP = `upgrader: audit dependencies across your Node.js projects
   upgrader report               open the latest HTML report in the browser
   upgrader report <name>        print a project's latest Markdown report
 
+In the interface you can also update vulnerable dependencies to safe versions:
+Claude Code does it in a separate copy, and you get a pull request per project.
+It is never merged for you.
+
 An audit writes one HTML page for all its projects and opens it in the browser;
 --no-open only prints its path.
 `

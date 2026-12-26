@@ -39,13 +39,14 @@ export async function fixProject(project: Project, { onProgress = () => {}, sign
   }
   let ending: Ending
   try {
-    report('preflight', 'Checking git, GitHub and Claude Code')
+    report('preflight', 'Checking git, GitHub and Claude')
     log = await openLog(project.name)
     repo = await openRepo(project, log, signal)
     ending = await work(project, repo, log, report, signal)
     await cleanup()
   } catch (error) {
-    if (signal?.aborted) {
+    // A push that began before the stop may have left a branch on GitHub, so its failure is an outcome to report.
+    if (signal?.aborted && (step !== 'publish' || error === signal.reason)) {
       await cleanup()
       await log?.close()
       throw signal.reason

@@ -1,9 +1,13 @@
+import type { fixProjects } from '../fix/fix.ts'
+import type { FixOutcome } from '../fix/types.ts'
 import type { openFile } from '../open.ts'
 import type { runAudit } from '../run.ts'
-import type { Project } from '../store.ts'
+import { HOME, short, type Project } from '../store.ts'
+import type { ActionId } from './actions.ts'
 import type { Key } from './keys.ts'
 import { frame, type Body, type Frame, type Hint, type Notice, type Size } from './layout.ts'
 import { projectsScreen } from './projects.ts'
+import { clean, cut } from './text.ts'
 
 export interface Screen {
   title: string
@@ -12,13 +16,17 @@ export interface Screen {
   press(key: Key): void
   /** A question that waits for an answer; shown right above the hints. */
   question?(): string | null
+  /** Stops what is running. If that needs a cleanup, returns a promise that resolves after it. */
+  stop?(): Promise<void> | undefined
 }
 
 /** Everything outside the interface, so that tests can replace it. */
 export interface Host {
   size(): Size
   draw(frame: Frame): void
-  quit(): void
+  /** Ends the program at once; `lines` go to the normal terminal. */
+  quit(code: number, lines: string[]): void
+  fixProjects: typeof fixProjects
   runAudit: typeof runAudit
   openFile: typeof openFile
 }
@@ -30,6 +38,12 @@ export class App {
   selected: ReadonlySet<string> = new Set()
   /** Projects whose last audit in this session failed, in case the failure could not be saved. */
   readonly failed = new Set<string>()
+  /** What to do with the selected projects. */
+  ticked: ReadonlySet<ActionId> = new Set()
+  /** True once the program only waits for a cleanup before it ends. */
+  leaving = false
+  /** What the user must still find after the interface is gone. */
+  #results: string[] = []
   #notice: Notice | null = null
   #screen: Screen
   #home: ReturnType<typeof projectsScreen>
@@ -63,10 +77,35 @@ export class App {
   }
 
   press(key: Key) {
-    if (key.ctrl && key.name === 'c') return this.host.quit()
+    if (key.ctrl && key.name === 'c') return this.leaving ? this.quitNow(130) : void this.leave()
     this.#notice = null
     this.#screen.press(key)
     this.changed()
+  }
+
+  /** Quits, but first stops what is running and waits for its cleanup. */
+  async leave(code = 0) {
+    if (this.leaving) return
+    this.leaving = true
+    const cleanup = this.#screen.stop?.()
+    if (cleanup) {
+      this.changed()
+      await cleanup
+    }
+    this.host.quit(code, this.#results)
+  }
+
+  /** Quits without waiting for a cleanup. */
+  quitNow(code: number) {
+    this.host.quit(code, [...this.#results, `Quit before the cleanup finished: an unfinished copy may be left in ${short(HOME)}/worktrees`])
+  }
+
+  remember(outcome: FixOutcome) {
+    const name = outcome.project.name
+    if (outcome.status === 'opened') this.#results.push(clean(`Pull request for ${name}: ${outcome.url}`))
+    else if (outcome.status === 'failed' && outcome.worktree) {
+      this.#results.push(clean(`The update of ${name} failed (${cut(outcome.error, 200)}). Unfinished work is kept in ${short(outcome.worktree)}`))
+    }
   }
 
   /** Draws soon; many changes at once give one frame. */

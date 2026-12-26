@@ -101,7 +101,7 @@ export function projectsScreen(app: App): Screen & { load(focus?: string): Promi
     },
     press(key) {
       const name = shortcut(key)
-      if (name === 'q') return app.host.quit()
+      if (name === 'q') return void app.leave()
       if (state === 'loading') return
       if (state !== 'ready') {
         if (name === 'r') void load()

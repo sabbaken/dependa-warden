@@ -1,0 +1,113 @@
+import type { FixOutcome, FixProgress } from '../fix/types.ts'
+import type { ProjectRun } from '../run.ts'
+import type { App } from './app.ts'
+import { count, duration, outcomeView, skipReason, STEPS, type View } from './outcome.ts'
+import { cut, pad, width, wrap, type Line } from './text.ts'
+
+export type Updates = ReturnType<typeof startUpdates>
+
+/** Updates the projects in which the audit found a vulnerability with a safe version, one after another. */
+export function startUpdates(app: App, runs: ProjectRun[], signal: AbortSignal) {
+  const queue = runs.filter((r) => !skipReason(r)).map((r) => r.project)
+  const outcomes = new Map<string, { outcome: FixOutcome; took: number }>()
+  let now: FixProgress | null = null
+  let since = 0
+  /** The pull request of the project in progress may already be on GitHub, so a stop does not undo it. */
+  let publishing = false
+  let over = false
+  let crash = ''
+
+  async function run() {
+    try {
+      if (queue.length) {
+        await app.host.fixProjects(queue, {
+          signal,
+          onProgress(progress) {
+            if (now?.project.name !== progress.project.name) since = Date.now()
+            publishing = progress.step === 'publish' || (progress.step === 'cleanup' && publishing)
+            now = progress
+            app.changed()
+          },
+          onOutcome(outcome) {
+            outcomes.set(outcome.project.name, { outcome, took: Date.now() - since })
+            app.remember(outcome)
+            now = null
+            app.changed()
+          },
+        })
+      }
+    } catch (error) {
+      if (!signal.aborted) crash = (error as Error).message
+    }
+    over = true
+  }
+
+  function view(run: ProjectRun, spin: string): View {
+    const { name } = run.project
+    const skipped = skipReason(run)
+    if (skipped) return skipped
+    const done = outcomes.get(name)
+    if (done) return outcomeView(done.outcome)
+    if (now?.project.name !== name) {
+      return over ? { mark: ['·', 'yellow'], word: 'NOT STARTED', lines: [] } : { mark: ['·', 'dim'], word: 'waiting', lines: [] }
+    }
+    if (crash) return { mark: ['✗', 'red'], word: 'FAILED', lines: [`Unexpected error: ${crash}`] }
+    if (over) return { mark: ['✗', 'yellow'], word: 'STOPPED', lines: ['Its unfinished work was discarded.'] }
+    return { mark: [spin, 'cyan'], word: signal.aborted ? 'stopping…' : 'updating', lines: [`${now.round && now.round > 1 ? `Round ${now.round}: ` : ''}${STEPS[now.step]}`] }
+  }
+
+  return {
+    done: run(),
+    /** The project in progress. */
+    current: () => (over || !now ? null : { name: now.project.name, publishing }),
+    urls: () => [...outcomes.values()].flatMap(({ outcome: o }) => (o.status === 'opened' || o.status === 'existing' ? [o.url] : [])),
+
+    /** One line about all projects. */
+    summary(): string {
+      if (!over) {
+        const place = now ? `${now.project.name} (${outcomes.size + 1} of ${queue.length})` : `${outcomes.size} of ${queue.length} finished`
+        if (!signal.aborted) return `Updating ${place}`
+        return now && publishing ? `Stopping… finishing the pull request of ${now.project.name}` : `Stopping… cleaning up${now ? ` ${now.project.name}` : ''}`
+      }
+      const all = [...outcomes.values()].map((o) => o.outcome)
+      const opened = all.filter((o) => o.status === 'opened')
+      const notReady = opened.filter((o) => o.report.draftReasons.length || o.draft).length
+      const failed = all.filter((o) => o.status === 'failed').length + (crash ? 1 : 0)
+      const existing = all.filter((o) => o.status === 'existing').length
+      const fine = runs.filter((r) => view(r, '').word === 'nothing to update').length
+      const rest = runs.length - opened.length - failed - existing - fine
+      return `${signal.aborted ? 'Stopped' : 'Finished'}: ${[
+        `${count(opened.length, 'pull request')} opened${notReady ? ` (${notReady} not ready)` : ''}`,
+        ...(existing ? [`${existing} already open`] : []), ...(failed ? [`${failed} failed`] : []),
+        ...(rest ? [`${rest} not updated`] : []), ...(fine ? [`${fine} with nothing to update`] : []),
+      ].join(', ')}`
+    },
+
+    /** All projects, and which of the rows belong to the one in progress. */
+    rows(columns: number, spin: string): { lines: Line[]; focus: [first: number, last: number] | null } {
+      const lines: Line[] = []
+      let focus: [number, number] | null = null
+      const longest = Math.min(Math.max(...runs.map((r) => width(r.project.name))), Math.max(4, columns - 30))
+      for (const run of runs) {
+        const { name } = run.project
+        const { mark, word, url, lines: about } = view(run, spin)
+        const running = !over && now?.project.name === name
+        const took = running ? Date.now() - since : outcomes.get(name)?.took
+        const state = `${word}${took === undefined ? '' : `, ${duration(took)}`}`
+        const first = lines.length
+        const fits = longest + width(state) + 7 <= columns
+        lines.push(['  ', mark, ' ', [fits ? pad(name, longest) : cut(name, columns - 5), 'bold'], ...(fits ? ['  ', [state, mark[1]] as const] : [])])
+        const add = (text: string) => lines.push(...wrap(text, columns - 5).map((row): Line => ['    ', row]))
+        if (!fits) add(state)
+        if (url) add(url)
+        if (!running) about.forEach(add)
+        else {
+          // Always two rows, so that the rows below do not jump.
+          lines.push(['    ', cut(about[0]!, columns - 5)], ['    ', [cut(now!.detail === about[0] ? '' : now!.detail, columns - 5), 'dim']])
+          focus = [first, lines.length - 1]
+        }
+      }
+      return { lines, focus }
+    },
+  }
+}

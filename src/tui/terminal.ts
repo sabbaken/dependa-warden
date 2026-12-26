@@ -11,8 +11,9 @@ export interface Terminal {
 
 const SIGNALS = { SIGINT: 2, SIGTERM: 15, SIGHUP: 1 } as const
 
-/** Takes over the whole terminal until close(), which also runs on every way out of the process. */
-export function openTerminal(onKey: (key: Key) => void, onResize: () => void): Terminal {
+/** Takes over the whole terminal until close(), which also runs on every way out of the process.
+ *  `onEnd` is called, maybe more than once, when a signal asks the program to end or the terminal is gone. */
+export function openTerminal(onKey: (key: Key) => void, onResize: () => void, onEnd: (code: number) => void): Terminal {
   const { stdin, stdout } = process
   let shown: string[] = []
   let open = true
@@ -38,7 +39,10 @@ export function openTerminal(onKey: (key: Key) => void, onResize: () => void): T
     console.error(error)
     process.exit(1)
   }
-  const lost = () => process.exit(1)
+  const lost = () => {
+    close()
+    onEnd(1)
+  }
   const redraw = () => {
     shown = []
     onResize()
@@ -46,7 +50,7 @@ export function openTerminal(onKey: (key: Key) => void, onResize: () => void): T
 
   process.on('exit', close)
   process.on('uncaughtException', crash)
-  for (const [signal, number] of Object.entries(SIGNALS)) process.on(signal, () => process.exit(128 + number))
+  for (const [signal, number] of Object.entries(SIGNALS)) process.on(signal, () => onEnd(128 + number))
   process.on('SIGCONT', () => {
     if (!open) return
     enter()
