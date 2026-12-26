@@ -69,6 +69,8 @@ export function fetchPackument(name: string): Promise<Packument> {
       request<Packument>(`/${name.replace('/', '%2f')}`, { headers: { accept: 'application/vnd.npm.install-v1+json' } }),
     )
     cache.set(name, hit)
+    // A failure is not an answer: the next audit in this process asks again.
+    hit.catch(() => cache.delete(name))
   }
   return hit
 }

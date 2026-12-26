@@ -43,8 +43,10 @@ export function projectsScreen(app: App): Screen & { load(focus?: string): Promi
     if (focus) cursor = names.indexOf(focus) + 1
     cursor = Math.min(cursor, names.length)
     app.changed()
-    audits = new Map(await Promise.all(app.projects.map(async (p): Promise<[string, LastAudit]> =>
-      [p.name, app.failed.has(p.name) ? { state: 'failed', text: 'audit failed' } : await lastAudit(p)])))
+    audits = new Map(await Promise.all(app.projects.map(async (p): Promise<[string, LastAudit]> => {
+      const last = await lastAudit(p)
+      return [p.name, app.failed.has(p.name) && last.state !== 'failed' ? { state: 'failed', text: 'audit failed' } : last]
+    })))
     app.changed()
   }
 

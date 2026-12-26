@@ -5,7 +5,7 @@ import { describeRoots, detect } from './detect.ts'
 import { openFile } from './open.ts'
 import { summarize } from './report.ts'
 import { runAudit, type ProjectRun } from './run.ts'
-import { addProject, latestPage, latestReport, loadProjects, removeProjects, short, type Project } from './store.ts'
+import { addProject, lastFailure, latestPage, latestReport, loadProjects, removeProjects, short, type Project } from './store.ts'
 
 const HELP = `upgrader: audit dependencies across your Node.js projects
 
@@ -108,7 +108,10 @@ async function main([command, ...args]: string[]) {
         return showPage(page, true)
       }
       const file = await latestReport(project.name)
-      if (!file) throw new Error(`no reports for ${project.name} yet`)
+      const failure = await lastFailure(project)
+      const failed = failure && `the last audit of ${project.name} failed (${failure.date}): ${failure.error}`
+      if (!file) throw new Error(failed ?? `no reports for ${project.name} yet`)
+      if (failed) console.error(styleText('yellow', `Warning: ${failed}\nThis report is from an earlier audit.\n`))
       return console.log(await readFile(file, 'utf8'))
     }
     case 'help': case '--help': case '-h':

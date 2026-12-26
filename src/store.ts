@@ -67,11 +67,32 @@ export async function saveReport(result: AuditResult): Promise<string> {
   return `${base}.md`
 }
 
-export async function latestReport(name: string): Promise<string | null> {
+async function latestFile(name: string, ...endings: string[]): Promise<string | null> {
   const dir = join(HOME, 'reports', name)
   const files = await readdir(dir).catch(() => [])
-  const last = files.filter((f) => f.endsWith('-audit.md')).sort().at(-1)
+  const last = files.filter((f) => endings.some((end) => f.endsWith(end))).sort().at(-1)
   return last ? join(dir, last) : null
+}
+
+export const latestReport = (name: string) => latestFile(name, '-audit.md')
+
+/** An audit that gave no report. */
+export interface Failure { project: Project; date: string; error: string }
+
+/** Remembers a failed audit, so that an older report is not taken for the current state. */
+export async function saveFailure(failure: Failure) {
+  const dir = join(HOME, 'reports', failure.project.name)
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, `${stamp(failure.date)}-failed.json`), `${JSON.stringify(failure, null, 2)}\n`)
+}
+
+/** The failure of the last audit; null if that audit gave a report or there was none. */
+export async function lastFailure({ name, path }: Project): Promise<Failure | null> {
+  const file = await latestFile(name, '-audit.md', '-failed.json')
+  if (!file?.endsWith('-failed.json')) return null
+  const failure = JSON.parse(await readFile(file, 'utf8')) as Failure
+  // Another project may have had this name before.
+  return failure.project.path === path ? failure : null
 }
 
 /** Writes the HTML page of a whole run beside the project folders. Returns its path. */

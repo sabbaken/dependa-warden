@@ -118,6 +118,8 @@ test('a saved audit that cannot be trusted is never shown as clean', async () =>
   assert.equal(await save('partial', JSON.stringify(audited('partial', { warnings: ['x'] }))), 'incomplete')
   assert.equal(await save('cut', '{"trunc'), 'unreadable')
   assert.equal(await save('shape', '{"project":{"path":"/p/shape"},"date":"2026-01-01"}'), 'unreadable')
+  await writeFile(join(home, 'reports', 'clean', '2026-01-02-failed.json'), '{"project":{"name":"clean","path":"/p/clean"},"date":"2026-01-02","error":"offline"}')
+  assert.equal((await lastAudit({ name: 'clean', path: '/p/clean' })).state, 'failed')
   assert.equal(await save('moved', JSON.stringify(audited('other'))), 'none')
 })
 
@@ -168,6 +170,7 @@ test('choose projects, audit, see failures, go back with the selection kept', as
   await t.until('Finished: 1 failed, 1 incomplete (0s)')
   assert.match(t.screen(), /\? b +INCOMPLETE/)
   await t.until('open in the browser')
+  t.press('enter') // still held down from starting the audit
   t.press('o', 'escape')
   assert.deepEqual(t.calls.opened, ['/reports/page.html', '/reports/page.html'])
   await t.until('✗ audit failed')

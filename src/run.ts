@@ -1,6 +1,6 @@
 import { audit, type AuditResult } from './audit.ts'
 import { renderPage } from './html.ts'
-import { savePage, saveReport, type Project } from './store.ts'
+import { savePage, saveFailure, saveReport, type Project } from './store.ts'
 
 export type ProjectRun =
   | { project: Project; ok: true; result: AuditResult; /** Path of the Markdown report. */ report: string }
@@ -29,7 +29,10 @@ export async function runAudit(
         signal?.throwIfAborted()
         run = { project, ok: true, result, report: await saveReport(result) }
       } catch (error) {
+        signal?.throwIfAborted()
         run = { project, ok: false, error: (error as Error).message }
+        // The failure is in the run and on its page even if it cannot be saved here.
+        await saveFailure({ project, date: new Date().toISOString(), error: run.error }).catch(() => {})
       }
       signal?.throwIfAborted()
       onProgress(run)

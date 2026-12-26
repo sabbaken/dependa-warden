@@ -37,6 +37,7 @@ export function runScreen(app: App): Screen {
         else app.failed.add(done.project.name)
         app.changed()
       }, undefined, abort.signal)
+      if (abort.signal.aborted) return // stopped while the page was being written
     } catch (error) {
       if (abort.signal.aborted) return
       crash = (error as Error).message
@@ -83,6 +84,9 @@ export function runScreen(app: App): Screen {
   function rows(columns: number): Line[] {
     const longest = Math.max(...projects.map((p) => width(p.name)))
     const name = Math.min(longest, Math.max(4, columns - 18))
+    const left = columns - name - 18
+    // One layout for all rows, so that the columns stay aligned.
+    const wide = [...finished.values()].every((done) => width(details(done)) <= left)
     const spin = SPINNER[Math.floor((Date.now() - started) / TICK) % SPINNER.length]!
     return projects.flatMap((project): Line[] => {
       const done = finished.get(project.name)
@@ -95,8 +99,7 @@ export function runScreen(app: App): Screen {
       const word = status === 'failed' || status === 'incomplete' ? status.toUpperCase() : status
       const head: Line = ['  ', [symbol, style], ' ', [pad(project.name, name), 'bold'], '  ', [word.padEnd(10), style]]
       const text = details(done)
-      const left = columns - name - 18
-      if (width(text) <= left) return [[...head, '  ', text]]
+      if (wide) return [[...head, '  ', text]]
       return [head, ...wrap(text, columns - 6).map((row): Line => ['    ', row])]
     })
   }
@@ -134,7 +137,7 @@ export function runScreen(app: App): Screen {
       if (name === 'q') {
         if (!running()) return app.host.quit()
         asking = 'quit'
-      } else if (name === 'escape' || (name === 'enter' && !running())) {
+      } else if (name === 'escape') {
         if (!running()) return app.home()
         asking = 'leave'
       } else if (name === 'o' && result?.page) void openPage(result.page)

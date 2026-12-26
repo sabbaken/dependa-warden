@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import type { AuditResult } from '../audit.ts'
 import { projectStatus, summarize, type Status } from '../report.ts'
 import type { ProjectRun } from '../run.ts'
-import { latestReport, type Project } from '../store.ts'
+import { lastFailure, latestReport, type Project } from '../store.ts'
 import type { Style } from './text.ts'
 
 /** Every state has its own symbol and its own word, so color is never the only sign. */
@@ -27,11 +27,13 @@ function describe(result: AuditResult): LastAudit {
   return { state, text, date: result.date }
 }
 
-/** What the last saved audit of the project says. Anything that cannot be read is "unreadable", never clean. */
+/** What the last audit of the project says. Anything that cannot be read is "unreadable", never clean. */
 export async function lastAudit(project: Project): Promise<LastAudit> {
-  const report = await latestReport(project.name)
-  if (!report) return { state: 'none', text: 'not audited yet' }
   try {
+    const failure = await lastFailure(project)
+    if (failure) return { state: 'failed', text: 'audit failed', date: failure.date }
+    const report = await latestReport(project.name)
+    if (!report) return { state: 'none', text: 'not audited yet' }
     const result = JSON.parse(await readFile(report.replace(/\.md$/, '.json'), 'utf8')) as AuditResult
     // Another project may have had this name before.
     return result.project.path === project.path ? describe(result) : { state: 'none', text: 'not audited yet' }

@@ -14,6 +14,7 @@ export function removeScreen(app: App): Screen {
     busy = true
     try {
       await removeProjects(chosen.map((p) => p.name))
+      for (const { name } of chosen) app.failed.delete(name)
       app.home()
       app.notify('current', `Removed from the list: ${chosen.map((p) => p.name).join(', ')}. Files are not touched.`)
     } catch (error) {

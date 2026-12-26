@@ -13,8 +13,9 @@ after(() => rm(home, { recursive: true }))
 // Loaded only now, because the store reads UPGRADER_HOME on import.
 const { embedJson, renderPage } = await import('../src/html.ts')
 const { projectStatus } = await import('../src/report.ts')
+const { fetchPackument } = await import('../src/registry.ts')
 const { runAudit } = await import('../src/run.ts')
-const { latestPage, latestReport } = await import('../src/store.ts')
+const { lastFailure, latestPage, latestReport } = await import('../src/store.ts')
 
 const project = (name: string): Project => ({ name, path: `/projects/${name}` })
 const result = (name: string, extra: Partial<AuditResult> = {}): AuditResult => ({
@@ -65,6 +66,29 @@ test('a page is written even when every project failed', async () => {
   assert.deepEqual(readData(await readFile(run.page!, 'utf8')).projects.map((p) => p.status), ['failed'])
 })
 
+test('a failure after a good audit is remembered until the next good one', async () => {
+  const a = project('a-then-failed')
+  const run = (fail: boolean, date = new Date().toISOString()) => runAudit([a], undefined, async () => {
+    if (fail) throw new Error('offline')
+    return result(a.name, { date })
+  })
+  await run(false)
+  assert.equal(await lastFailure(a), null)
+  await run(true)
+  assert.equal((await lastFailure(a))?.error, 'offline')
+  assert.ok(await latestReport(a.name))
+  assert.equal(await lastFailure({ ...a, path: '/another/project' }), null)
+  await run(false, new Date(Date.now() + 1000).toISOString())
+  assert.equal(await lastFailure(a), null)
+})
+
+test('a failed registry answer is not kept for the next audit', async (t) => {
+  const answers = [new Response('', { status: 404 }), Response.json({ 'dist-tags': {}, versions: {} })]
+  t.mock.method(globalThis, 'fetch', async () => answers.shift()!)
+  await assert.rejects(fetchPackument('x'), /404/)
+  assert.deepEqual(await fetchPackument('x'), { 'dist-tags': {}, versions: {} })
+})
+
 test('an aborted run saves and reports nothing more', async () => {
   const before = await latestPage()
   const abort = new AbortController()
@@ -76,5 +100,6 @@ test('an aborted run saves and reports nothing more', async () => {
   await assert.rejects(run, { name: 'AbortError' })
   assert.deepEqual(seen, [])
   assert.equal(await latestReport('stopped'), null)
+  assert.equal(await lastFailure(project('stopped')), null)
   assert.equal(await latestPage(), before)
 })

@@ -28,7 +28,7 @@ export class App {
   readonly host: Host
   projects: Project[] = []
   selected: ReadonlySet<string> = new Set()
-  /** Projects whose last audit in this session failed; a failure leaves no saved report. */
+  /** Projects whose last audit in this session failed, in case the failure could not be saved. */
   readonly failed = new Set<string>()
   #notice: Notice | null = null
   #screen: Screen

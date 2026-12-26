@@ -35,6 +35,7 @@ export interface Detected {
 
 /** Tracked and new files, without anything ignored by git (node_modules, build output). */
 async function listFiles(dir: string): Promise<string[]> {
+  if (!existsSync(dir)) throw new Error(`folder not found: ${dir}`) // git would only say "spawn git ENOENT"
   const { stdout } = await exec('git', ['ls-files', '-z', '-co', '--exclude-standard'], { cwd: dir, maxBuffer: 256 * 1024 * 1024 })
   return [...new Set(stdout.split('\0'))].filter((f) => f && !f.split('/').includes('node_modules') && existsSync(join(dir, f)))
 }

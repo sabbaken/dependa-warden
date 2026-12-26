@@ -53,7 +53,7 @@ table { border-collapse: collapse; }
 th, td { padding: 5px 12px 5px 0; text-align: left; vertical-align: top; white-space: nowrap; border-bottom: 1px solid var(--line); }
 thead th { color: var(--dim); font-weight: 500; }
 tfoot th, tfoot td { border-bottom: 0; }
-td b, td a, tbody th { display: inline-block; max-width: 420px; white-space: normal; overflow-wrap: anywhere; }
+td b, td a, tbody th { display: inline-block; max-width: 420px; white-space: normal; overflow-wrap: break-word; }
 td.long { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 
 .matrix { width: 100%; margin-top: 16px; }
