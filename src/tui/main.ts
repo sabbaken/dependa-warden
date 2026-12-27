@@ -1,6 +1,7 @@
 import { fixProjects } from '../fix/fix.ts'
 import { openFile } from '../open.ts'
 import { runAudit, updatePage } from '../run.ts'
+import { availableUpdate, selfUpdate } from '../self-update.ts'
 import { App } from './app.ts'
 import { openTerminal } from './terminal.ts'
 
@@ -13,11 +14,16 @@ export function startTui() {
     void app.leave(code)
   })
   const app = new App({
-    size: terminal.size, draw: terminal.draw, runAudit, updatePage, fixProjects, openFile,
+    size: terminal.size, draw: terminal.draw, runAudit, updatePage, fixProjects, openFile, availableUpdate,
     quit(code, lines) {
       terminal.close()
       if (lines.length) console.log(lines.join('\n'))
       process.exit(code) // also drops requests still running
+    },
+    selfUpdate(version, lines) {
+      terminal.close()
+      if (lines.length) console.log(lines.join('\n'))
+      process.exit(selfUpdate(version))
     },
   })
   app.changed()

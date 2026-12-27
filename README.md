@@ -25,7 +25,7 @@ dependa-warden
 
 If pnpm, npm or Yarn has a minimum release age (`minimumReleaseAge`, `min-release-age`, `npmMinimalAgeGate`), versions that are still too new are listed as "waiting" with the date when they can be installed. They do not count as outdated, and updates leave them alone. Switch off "Hide versions too new to install" above the table to count them too.
 
-To get a new version: `brew upgrade dependa-warden`.
+When a new version is out, Dependa Warden asks at the start whether to update: press `y`, and it runs Homebrew and opens the new version. You can also do it yourself: `brew update && brew upgrade dependa-warden`.
 
 ## Release
 

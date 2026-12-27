@@ -87,11 +87,12 @@ export function projectsScreen(app: App): Screen & { load(focus?: string): Promi
     title: 'Projects',
     load,
     hints() {
-      if (state === 'loading') return [QUIT]
-      if (state !== 'ready') return [{ key: 'r', label: 'read again' }, QUIT]
-      if (!app.projects.length) return [ADD, QUIT]
+      const update: Hint[] = app.newVersion ? [{ key: 'u', label: `update to ${app.newVersion}` }] : []
+      if (state === 'loading') return [QUIT, ...update]
+      if (state !== 'ready') return [{ key: 'r', label: 'read again' }, QUIT, ...update]
+      if (!app.projects.length) return [ADD, QUIT, ...update]
       return [
-        { key: 'Space', label: 'select' }, { key: 'Enter', label: 'choose action' }, { key: 'a', label: 'all/none' }, QUIT,
+        { key: 'Space', label: 'select' }, { key: 'Enter', label: 'choose action' }, { key: 'a', label: 'all/none' }, QUIT, ...update,
         ADD, { key: 'd', label: 'remove selected' }, { key: '↑↓', label: 'move' }, { key: 'PgUp PgDn Home End', label: 'jump' },
       ]
     },
@@ -107,6 +108,7 @@ export function projectsScreen(app: App): Screen & { load(focus?: string): Promi
     press(key) {
       const name = shortcut(key)
       if (name === 'q') return void app.leave()
+      if (name === 'u') return app.offerUpdate()
       if (state === 'loading') return
       if (state !== 'ready') {
         if (name === 'r') void load()

@@ -130,12 +130,12 @@ test('a saved audit that cannot be trusted is never shown as clean', async () =>
 })
 
 /** The whole interface on a fake terminal. */
-async function start(host: Partial<Host> = {}) {
+async function start(host: Partial<Host> = {}, first = 'not audited yet') {
   await writeFile(join(home, 'projects.json'), JSON.stringify(['a', 'b', 'c'].map((name) => ({ name, path: `/p/${name}` }))))
   const calls = { quit: 0, printed: [] as string[], opened: [] as string[] }
   const size = { columns: 100, rows: 24 }
   const app = new App({
-    size: () => size, draw() {}, quit(_code, lines) { calls.quit++; calls.printed = lines },
+    size: () => size, draw() {}, availableUpdate: async () => null, selfUpdate() { throw new Error('not expected') }, quit(_code, lines) { calls.quit++; calls.printed = lines },
     runAudit: async () => { throw new Error('not expected') }, updatePage: async () => '', fixProjects: async () => { throw new Error('not expected') }, openFile: async (path) => { calls.opened.push(path); return true }, ...host,
   })
   const screen = () => plain(app.frame().lines).join('\n')
@@ -145,7 +145,7 @@ async function start(host: Partial<Host> = {}) {
       await new Promise((r) => setTimeout(r, 5))
     }
   }
-  await until('not audited yet')
+  await until(first)
   return { app, size, calls, screen, until, press: (...names: string[]) => names.forEach((n) => app.press(key(n))) }
 }
 
@@ -509,4 +509,28 @@ test('settings belong to one kind of update: separate pull requests, and nothing
   await t.until('Finished: 1 pull request opened, 1 included in another, 3 not updated')
   assert.deepEqual(given, ['latest', true, 'a/x', 'a/y'])
   assert.match(t.screen(), /✓ a › x +pull request opened, 0s[^]*✓ a › y +included in the pull request of x\n[^]*! a +NOT UPDATED: may break\n +Skipped, may break: z\.[^]*! b +NOT UPDATED: may break/)
+})
+
+test('a new version is offered at the start; "not now" leaves a key for it', async () => {
+  const updates: string[] = []
+  const t = await start({ availableUpdate: async () => '9.9.9', selfUpdate: (version) => { updates.push(version) } }, 'Update now?')
+  t.press('enter', 'space')
+  assert.match(t.screen(), /Dependa Warden 9\.9\.9 is available/)
+  t.press('n')
+  await t.until('not audited yet')
+  assert.match(t.screen(), /3 of 3 selected/)
+  assert.match(t.screen(), /u update to 9\.9\.9/)
+  t.press('u')
+  assert.deepEqual(updates, [])
+  t.press('y', 'y')
+  assert.deepEqual(updates, ['9.9.9'])
+})
+
+test('a new version found late does not interrupt', async () => {
+  let found = (_: string) => {}
+  const t = await start({ availableUpdate: () => new Promise((resolve) => { found = resolve }) })
+  t.press('down')
+  found('9.9.9')
+  await t.until('Press u to update')
+  assert.match(t.screen(), /not audited yet/)
 })

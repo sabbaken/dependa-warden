@@ -7,6 +7,7 @@ import { HOME, short, type Project } from '../store.ts'
 import type { ActionId } from './actions.ts'
 import type { Key } from './keys.ts'
 import { frame, type Body, type Frame, type Hint, type Notice, type Size } from './layout.ts'
+import { newVersionScreen } from './new-version.ts'
 import { projectsScreen } from './projects.ts'
 import { clean, cut } from './text.ts'
 
@@ -27,6 +28,10 @@ export interface Host {
   draw(frame: Frame): void
   /** Ends the program at once; `lines` go to the normal terminal. */
   quit(code: number, lines: string[]): void
+  /** A newer version of this program that can be installed. Never rejects. */
+  availableUpdate(): Promise<string | null>
+  /** Ends the interface like `quit`, installs that version and opens it. */
+  selfUpdate(version: string, lines: string[]): void
   fixProjects: typeof fixProjects
   runAudit: typeof runAudit
   updatePage: typeof updatePage
@@ -48,17 +53,41 @@ export class App {
   settings: Record<Goal, Settings> = { safe: { separate: false, skipBreaking: false }, latest: { separate: false, skipBreaking: false } }
   /** True once the program only waits for a cleanup before it ends. */
   leaving = false
+  /** A newer version of this program, if there is one. */
+  newVersion: string | null = null
   /** What the user must still find after the interface is gone. */
   #results: string[] = []
   #notice: Notice | null = null
   #screen: Screen
   #home: ReturnType<typeof projectsScreen>
   #scheduled = false
+  /** True after the first key press. */
+  #used = false
 
   constructor(host: Host) {
     this.host = host
     this.#screen = this.#home = projectsScreen(this)
     void this.#home.load()
+    void this.#findUpdate()
+  }
+
+  /** Asks about a new version at every start, but does not interrupt a user who is already doing something. */
+  async #findUpdate() {
+    this.newVersion = await this.host.availableUpdate()
+    if (!this.newVersion || this.leaving) return
+    if (this.#used) this.notify(this.#home, `Dependa Warden ${this.newVersion} is available. Press u to update.`)
+    else this.offerUpdate()
+  }
+
+  offerUpdate() {
+    if (this.newVersion) this.show(newVersionScreen(this, this.newVersion))
+  }
+
+  /** Ends the interface to install the new version. */
+  updateSelf() {
+    if (this.leaving || !this.newVersion) return
+    this.leaving = true
+    this.host.selfUpdate(this.newVersion, this.#results)
   }
 
   chosen = () => this.projects.filter((p) => this.selected.has(p.name))
@@ -83,6 +112,7 @@ export class App {
   }
 
   press(key: Key) {
+    this.#used = true
     if (key.ctrl && key.name === 'c') return this.leaving ? this.quitNow(130) : void this.leave()
     this.#notice = null
     this.#screen.press(key)
