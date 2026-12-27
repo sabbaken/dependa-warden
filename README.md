@@ -1,0 +1,26 @@
+# dependa-warden
+
+Audits dependencies across several local Node.js projects, and can update them with Claude Code, one pull request at a time.
+
+## Install
+
+```sh
+brew install sabbaken/tap/dependa-warden
+```
+
+Then open it from any folder:
+
+```sh
+dependa-warden
+```
+
+`dependa-warden --help` lists the other commands. Updating dependencies also needs [Claude Code](https://code.claude.com) and the [GitHub CLI](https://cli.github.com), both signed in; audits work without them.
+
+To get a new version: `brew upgrade dependa-warden`.
+
+## Release
+
+1. Raise `version` in `package.json`, commit and push.
+2. Run `pnpm run release`.
+
+It runs the checks, creates the tag and the GitHub release, and updates the formula in [homebrew-tap](https://github.com/sabbaken/homebrew-tap).
