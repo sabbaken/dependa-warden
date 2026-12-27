@@ -52,6 +52,7 @@ const ICONS = {
   circleDown: `${CIRCLE}M12 8v8M8 12l4 4 4-4`,
   circleUp: `${CIRCLE}M16 12l-4-4-4 4M12 16V8`,
   circleX: `${CIRCLE}M15 9l-6 6M9 9l6 6`,
+  clock: `${CIRCLE}M12 6v6l4 2`,
   dot: 'M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
   external: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
   flame: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z',
@@ -74,7 +75,7 @@ const ICONS = {
 /** Levels and states differ by shape too, not only by color. @type {Record<string, IconName>} */
 export const KIND_ICONS = {
   critical: 'flame', high: 'triangle', moderate: 'circleAlert', low: 'circleDown', info: 'info',
-  major: 'upUp', minor: 'up', patch: 'dot', deprecated: 'archive',
+  major: 'upUp', minor: 'up', patch: 'dot', deprecated: 'archive', waiting: 'clock',
   failed: 'circleX', incomplete: 'question', vulnerable: 'shield', outdated: 'circleUp', clean: 'circleCheck', fixed: 'check',
   eol: 'circleX', unchecked: 'question', unset: 'question', current: 'circleCheck',
 }
@@ -102,6 +103,14 @@ export const tag = (kind, text = kind) => {
 }
 /** The number of findings of one level, short. @param {string} kind @param {number} n */
 export const levelCount = (kind, n) => h('span', { class: `tag ${kind}`, title: `${n} ${kind}` }, icon(KIND_ICONS[kind] ?? 'info'), n, hidden(` ${kind}`))
+
+/**
+ * Takes the place of a list or table without rows. Green only for `clean`: what was not checked must not look like good news.
+ * @param {'clean' | 'waiting' | 'incomplete' | 'none'} kind @param {string} title @param {Child[]} details one line each
+ */
+export const emptyState = (kind, title, ...details) => h('div', { class: 'empty' },
+  h('span', { class: `badge ${kind}` }, icon(KIND_ICONS[kind] ?? 'search')),
+  h('div', {}, h('p', { class: 'headline' }, title), ...details.filter(Boolean).map((detail) => h('p', {}, detail))))
 
 /** Links only to web pages; anything else (javascript:, file:) stays plain text. @param {string} url @param {string} text @param {IconName} [before] */
 export function externalLink(url, text, before) {

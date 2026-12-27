@@ -23,6 +23,8 @@ dependa-warden
 
 `dependa-warden --help` lists the other commands. Updating dependencies also needs [Claude Code](https://code.claude.com) and the [GitHub CLI](https://cli.github.com), both signed in; audits work without them.
 
+If pnpm, npm or Yarn has a minimum release age (`minimumReleaseAge`, `min-release-age`, `npmMinimalAgeGate`), versions that are still too new are listed as "waiting" with the date when they can be installed. They do not count as outdated, and updates leave them alone. Switch off "Hide versions too new to install" above the table to count them too.
+
 To get a new version: `brew upgrade dependa-warden`.
 
 ## Release

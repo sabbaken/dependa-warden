@@ -2,7 +2,8 @@ import semver from 'semver'
 import { posix } from 'node:path'
 import { detect, folder, readGraph, type PackageManager } from './detect.ts'
 import type { LockGraph } from './lockfile/types.ts'
-import { fetchAdvisories, fetchPackument, type Advisory, type Packument } from './registry.ts'
+import { fetchAdvisories, fetchPackument, fetchReleaseTimes, type Advisory, type Packument } from './registry.ts'
+import { isExcluded, readReleaseAge, type ReleaseAge } from './release-age.ts'
 import type { Project } from './store.ts'
 import { checkTools, findDeclarations, type Tool } from './toolchain.ts'
 
@@ -30,8 +31,12 @@ export interface Outdated {
   current: string
   /** Newest version allowed by "^current", if newer than current. */
   compatible: string | null
+  /** Newest version that may be installed now; the current one if there is nothing newer, or only `waiting`. */
   latest: string
   bump: Bump
+  /** A still newer version that is too new for the minimum release age, and when that ends. Missing if there is none.
+   *  `bump` and `compatible` are what they would be without that setting. */
+  waiting?: { version: string; until: string; bump: Bump; compatible: string | null }
   deprecated: string | null
   dev: boolean
   workspaces: string[]
@@ -42,7 +47,7 @@ export interface AuditResult {
   date: string
   /** The audited commit of the default branch; missing if the files of the folder were audited. */
   source?: { branch: string; commit: string }
-  roots: { path: string; pm: PackageManager; workspaces: { path: string; scripts: string[] }[]; packages: number }[]
+  roots: { path: string; pm: PackageManager; workspaces: { path: string; scripts: string[] }[]; packages: number; /** Missing if no minimum release age is set. */ releaseAge?: ReleaseAge }[]
   vulnerabilities: Vulnerability[]
   outdated: Outdated[]
   /** Node.js and package managers; missing in reports of earlier versions. */
@@ -75,10 +80,12 @@ export async function audit(project: Project, source = folder(project.path)): Pr
       }
       audited++
       warnings.push(...graph.warnings.map((w) => (root.path === '.' ? w : `${root.path}: ${w}`)))
+      const releaseAge = await readReleaseAge(root, files, source, warnings)
       result.roots.push({
         path: root.path,
         pm: root.pm,
         packages: graph.nodes.size,
+        ...(releaseAge ? { releaseAge } : {}),
         workspaces: graph.importers.map((i) => ({
           path: i.path,
           scripts: Object.keys(root.manifests.get(i.path)?.scripts ?? {}).filter((s) => CHECKS.test(s)),
@@ -86,7 +93,7 @@ export async function audit(project: Project, source = folder(project.path)): Pr
       })
       const [vulnerabilities, outdated] = await Promise.all([
         findVulnerabilities(graph, root.path, isPublic, warnings),
-        findOutdated(graph, root.path, isPublic, warnings),
+        findOutdated(graph, root.path, isPublic, warnings, releaseAge),
       ])
       result.vulnerabilities.push(...vulnerabilities)
       result.outdated.push(...outdated)
@@ -136,7 +143,7 @@ const isBreaking = (from: string, to: string) => !semver.satisfies(to, `^${from}
 export const bumpOf = (from: string, to: string): Bump | null => (!semver.gt(to, from) ? null
   : isBreaking(from, to) ? 'major'
   : semver.diff(from, to) === 'patch' ? 'patch' : 'minor')
-/** False for an entry that is only deprecated: there is nothing newer to move to. */
+/** False for an entry that is only deprecated or waiting: there is nothing newer to move to now. */
 export const isUpgradable = ({ current, latest }: Outdated) => semver.gt(latest, current)
 const isVulnerable = (version: string, advisories: Advisory[]) =>
   advisories.some((a) => semver.satisfies(version, a.vulnerable_versions, { includePrerelease: true }))
@@ -182,19 +189,33 @@ async function findVulnerabilities(
   )
 }
 
-export function compareVersions(current: string, packument: Packument) {
-  const latest = packument['dist-tags'].latest
-  if (!latest) return null
-  const compatible = stableVersions(packument)
-    .filter((v) => !packument.versions[v]!.deprecated && semver.gt(v, current) && semver.lte(v, latest) && !isBreaking(current, v))
-    .at(-1) ?? null
+/** `tooNew` tells which versions may not be installed yet. */
+export function compareVersions(current: string, packument: Packument, tooNew: (version: string) => boolean = () => false) {
+  const tagged = packument['dist-tags'].latest
+  if (!tagged) return null
+  const newer = stableVersions(packument)
+    .filter((v) => !packument.versions[v]!.deprecated && semver.gt(v, current) && semver.lte(v, tagged) && !tooNew(v))
+  const latest = semver.gt(tagged, current) && tooNew(tagged) ? newer.at(-1) ?? current : tagged
+  const compatible = newer.filter((v) => !isBreaking(current, v)).at(-1) ?? null
   const bump = bumpOf(current, latest)
   const flag = packument.versions[current]?.deprecated
   return { latest, compatible, bump, deprecated: flag ? String(flag) : null }
 }
 
+/** When a version may be installed, for versions that are still too new; null for all others. One without a known date counts as old enough:
+ *  it is better to show an update too early than to hide it. */
+async function findWaiting(name: string, packument: Packument, age: ReleaseAge, now = Date.now()): Promise<(version: string) => string | null> {
+  const wait = age.minutes * 60_000
+  if (packument.modified && Date.parse(packument.modified) + wait <= now) return () => null
+  const times = await fetchReleaseTimes(name)
+  return (version) => {
+    const until = Date.parse(times[version] ?? '') + wait
+    return until > now && !isExcluded(age, name, version) ? new Date(until).toISOString() : null
+  }
+}
+
 async function findOutdated(
-  graph: LockGraph, root: string, isPublic: (name: string) => boolean, warnings: string[],
+  graph: LockGraph, root: string, isPublic: (name: string) => boolean, warnings: string[], age: ReleaseAge | null,
 ): Promise<Outdated[]> {
   const direct = new Map<string, { name: string; current: string; dev: boolean; workspaces: string[] }>()
   for (const importer of graph.importers) {
@@ -215,9 +236,21 @@ async function findOutdated(
   const checked = await Promise.all(
     [...direct.values()].map(async (dep): Promise<Outdated | null> => {
       try {
-        const cmp = compareVersions(dep.current, await fetchPackument(dep.name))
+        const packument = await fetchPackument(dep.name)
+        let cmp = compareVersions(dep.current, packument)
         if (!cmp || (!cmp.bump && !cmp.deprecated)) return null
-        return { root, ...dep, ...cmp, bump: cmp.bump ?? 'patch' }
+        let waiting: Outdated['waiting']
+        if (cmp.bump && age) {
+          try {
+            const waitingUntil = await findWaiting(dep.name, packument, age)
+            const until = waitingUntil(cmp.latest)
+            if (until) waiting = { version: cmp.latest, until, bump: cmp.bump, compatible: cmp.compatible }
+            cmp = compareVersions(dep.current, packument, (v) => waitingUntil(v) !== null)!
+          } catch (error) {
+            warnings.push(`${dep.name}: release dates unknown, so the latest version may be too new to install, ${(error as Error).message}`)
+          }
+        }
+        return { root, ...dep, ...cmp, bump: cmp.bump ?? 'patch', ...(waiting ? { waiting } : {}) }
       } catch (error) {
         warnings.push(`${dep.name}: latest version unknown, ${(error as Error).message}`)
         return null

@@ -1,7 +1,7 @@
 // Inlined into the contents page by html.ts, after common.js. Project names are untrusted.
 /** @import { Child, IconName } from './common.js' */
 /** @import { IndexData, IndexProject, IndexReport } from '../html.ts' */
-import { BUMPS, SEVERITIES, STATUS, count, exactTime, externalLink, h, icon, levelCount, pullNumber, table, tag, timeAgo, unique, KIND_ICONS, logo } from './common.js'
+import { emptyState, BUMPS, SEVERITIES, STATUS, count, exactTime, externalLink, h, icon, levelCount, pullNumber, table, tag, timeAgo, unique, KIND_ICONS, logo } from './common.js'
 
 /** @type {IndexData} */
 const { reports } = JSON.parse(/** @type {HTMLElement} */ (document.getElementById('data')).textContent ?? '')
@@ -65,7 +65,7 @@ function update() {
   status.textContent = rows.length === reports.length ? count(reports.length, 'report') : `${rows.length} of ${count(reports.length, 'report')}`
   reset.toggleAttribute('hidden', !filtered)
   results.replaceChildren(rows.length ? table('Reports', ['Audited', 'Projects', 'Vulnerable packages', 'Outdated dependencies', 'Pull requests'], rows, cells)
-    : h('p', { class: 'empty' }, reports.length ? 'No report matches these filters.' : 'No reports yet. Run an audit to get one.'))
+    : reports.length ? emptyState('none', 'No report matches these filters') : emptyState('none', 'No reports yet', 'Run an audit to get one.'))
 }
 
 /** @param {keyof typeof filters} key @param {string} label @param {IconName} name @param {[string, string][]} choices */

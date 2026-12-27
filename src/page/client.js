@@ -8,7 +8,7 @@
 /** @template T @typedef {{ run: Run, item: T }} Entry */
 /** @template T @typedef {{ name: string, entries: Entry<T>[] }} Group */
 
-import { SEVERITIES, BUMPS, STATUS, h, KIND_ICONS, icon, hidden, labelled, tag, levelCount, externalLink, pullNumber, addRows, table, count, unique, timeAgo, logo } from './common.js'
+import { SEVERITIES, BUMPS, STATUS, h, KIND_ICONS, icon, hidden, labelled, tag, levelCount, emptyState, externalLink, pullNumber, addRows, table, count, unique, timeAgo, exactTime, logo } from './common.js'
 
 /** @type {PageData} */
 const data = JSON.parse(/** @type {HTMLElement} */ (document.getElementById('data')).textContent ?? '')
@@ -27,7 +27,7 @@ const pullLink = (update, text = '') => update.url && externalLink(update.url, `
 const join = (root, path) => [root, path].filter((part) => part !== '.').join('/') || '(root)'
 /** @param {Run} run */
 const warningsOf = (run) => (run.ok ? unique(run.result.warnings) : [])
-/** Entries that are only deprecated have nothing newer to move to. @param {Outdated} o */
+/** Entries that are only deprecated or waiting have nothing newer to move to now. @param {Outdated} o */
 const isOutdated = (o) => o.latest !== o.current
 /** The audit counts a minor step below 1.0 as major too. @param {Outdated} o */
 const isRisky = (o) => isOutdated(o) && o.bump === 'major'
@@ -61,6 +61,25 @@ const updated = data.projects.some((run) => run.updates.length)
 const upgrading = data.projects.some((run) => run.updates.some((u) => u.goal === 'latest'))
 /** @type {Entry<Outdated>[]} */
 const allOutdated = audited.flatMap((run) => run.result.outdated.map((item) => ({ run, item })))
+/** A column only for those who set a minimum release age. */
+const anyWaiting = allOutdated.some((e) => e.item.waiting)
+
+/** Whether versions that are too new to install count as updates. The reader can switch it; it is kept in the URL hash. */
+let countNew = false
+/** What the audit says, without them. */
+const original = new Map(allOutdated.map(({ item }) => [item, { latest: item.latest, bump: item.bump, compatible: item.compatible }]))
+const originalStatus = new Map(data.projects.map((run) => [run, run.status]))
+/** Changes the findings in place, so every number, list and status follows, and pull requests still find their entries. @param {boolean} on */
+function showNew(on) {
+  for (const { item } of allOutdated) {
+    const { waiting } = item
+    Object.assign(item, on && waiting ? { latest: waiting.version, bump: waiting.bump, compatible: waiting.compatible } : original.get(item))
+  }
+  for (const run of audited) {
+    const status = originalStatus.get(run) ?? run.status
+    run.status = on && status === 'clean' && run.result.outdated.some((o) => o.waiting) ? 'outdated' : status
+  }
+}
 
 /** Node.js and package managers are not packages, but lists show them too, before the packages. */
 const allTools = audited.flatMap((run) => (run.result.tools ?? []).map((item) => ({ run, item })))
@@ -93,11 +112,11 @@ const NO_FILTERS = { q: '', project: '', level: '', type: '', shared: '', view: 
 
 /** @param {string} view @param {Partial<Filters>} [filters] */
 function hashFor(view, filters = {}) {
-  const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value)).toString()
+  const query = new URLSearchParams(Object.entries({ ...filters, new: countNew ? '1' : '' }).filter(([, value]) => value)).toString()
   return `#/${view}${query && `?${query}`}`
 }
 /** @param {Run} run */
-const projectHash = (run) => `#/project/${encodeURIComponent(run.project.name)}`
+const projectHash = (run) => hashFor(`project/${encodeURIComponent(run.project.name)}`)
 /** @param {Run} run */
 const projectLink = (run) => h('a', { href: projectHash(run) }, run.project.name)
 
@@ -234,18 +253,72 @@ function vulnerabilityRow(group, across) {
   )
 }
 
-/** @param {Entry<Outdated>[]} entries @param {string} label @param {boolean} across @param {Tool[]} [tools] rows before the packages */
-const outdatedTable = (entries, label, across, tools = []) =>
+const WAITING = 'Too new for the minimum release age of the project, so the package manager does not install it yet'
+/** The newest version, if it may not be installed yet, and when it may. @param {Outdated} o */
+const waitingText = (o) => o.waiting && h('span', { class: 'until', title: `${WAITING}. It can from ${exactTime(o.waiting.until)}.` }, icon('clock'), countNew ? 'can be installed' : h('code', {}, o.waiting.version), ` from ${new Date(o.waiting.until).toLocaleDateString('en', { month: 'short', day: 'numeric' })}`)
+
+const hideNew = /** @type {HTMLInputElement} */ (h('input', {
+  type: 'checkbox',
+  change: () => {
+    const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)
+    const params = new URLSearchParams(query)
+    if (hideNew.checked) params.delete('new')
+    else params.set('new', '1')
+    history.replaceState(null, '', `#/${path}${params.size ? `?${params}` : ''}`)
+    render()
+    // It moved into the new content.
+    hideNew.focus()
+  },
+}))
+/** How many versions wait, and the switch that counts them, at the right above a table. @param {Entry<Outdated>[]} entries */
+function waitingSwitch(entries) {
+  const n = unique(entries.filter((e) => e.item.waiting).map((e) => e.item.name)).length
+  return n > 0 && h('label', { class: 'switch', title: 'They are newer than the minimum release age of their project allows. Switch this off to count them as updates too.' },
+    hideNew, h('span', {}, icon('clock'), `Hide versions too new to install (${n})`))
+}
+
+/** Why versions wait. @param {Extract<Run, { ok: true }>} run */
+const agePolicy = (run) => run.result.roots.flatMap(({ path, pm, releaseAge }) => (releaseAge
+    ? [h('p', { class: 'path' }, `${path === '.' ? '' : `${path}: `}${pm} installs a release only when it is ${ageText(releaseAge.minutes)} old, set in ${releaseAge.from}. Until then, these versions do not count as outdated.`)] : []))
+/** @param {number} minutes */
+const ageText = (minutes) => (minutes % 1440 === 0 ? count(minutes / 1440, 'day') : minutes % 60 === 0 ? count(minutes / 60, 'hour') : count(Math.round(minutes), 'minute'))
+
+/**
+ * The two tables of a project have the same columns in the same places: what can be installed now, and what is too new.
+ * @param {Entry<Outdated>[]} entries @param {string} label @param {boolean} later the versions that wait @param {Tool[]} [tools] rows before the packages
+ */
+function projectTable(entries, label, later, tools = []) {
+  const columns = [['Package', 'name'], ['Current', 'version'], ['Compatible', 'version'], ['Latest', 'version'], ['Update', 'update'],
+    ...(upgrading ? [['Pull request', 'pr']] : []), ['Type', 'type'], ['Used by', 'used'], ...(later ? [['Can be installed from', 'date']] : [])]
+  /** @param {string} name @param {(string | null)[]} versions @param {typeof BUMPS[number] | null} bump @param {Child} pull @param {string} type @param {string[]} places @param {string} [until] */
+  const row = (name, versions, bump, pull, type, places, until) => [
+    h('b', {}, name), ...versions.map((v) => (v ? h('code', {}, v) : '-')),
+    h('span', {}, bump && tag(bump), bump === 'major' && ' ', bump === 'major' && breaking()),
+    ...(upgrading ? [pull] : []), type, places.join(', '), ...(until ? [exactTime(until)] : []),
+  ]
+  const box = table(label, columns.map(([title = '']) => title), [
+    ...tools.map((t) => () => row(toolName(t), [t.version, t.compatible, t.latest], t.bump, '-', 'tool', t.places)),
+    ...entries.map(({ run, item: o }) => () => {
+      const places = o.workspaces.map((w) => join(o.root, w))
+      return later && o.waiting
+        ? row(o.name, [o.current, o.waiting.compatible, o.waiting.version], o.waiting.bump, '-', typeOf(o), places, o.waiting.until)
+        : row(o.name, [o.current, o.compatible, o.latest], o.bump, upgradedCell({ run, item: o }), typeOf(o), places)
+    }),
+  ], (cells) => cells())
+  const grid = box.querySelector('table')
+  grid?.classList.add('aligned')
+  grid?.prepend(h('colgroup', {}, ...columns.map(([, kind = '']) => h('col', { class: `col-${kind}` }))))
+  return box
+}
+
+/** @param {Entry<Outdated>[]} entries @param {string} label @param {boolean} across */
+const outdatedTable = (entries, label, across) =>
   table(label, [across ? 'Project' : 'Package', 'Current', 'Compatible', 'Latest', 'Update', ...(upgrading ? ['Pull request'] : []), 'Type', 'Used by'], [
-    ...tools.map((t) => () => [
-      h('b', {}, toolName(t)), ...[t.version, t.compatible, t.latest].map((v) => (v ? h('code', {}, v) : '-')),
-      h('span', {}, t.bump && tag(t.bump), t.bump === 'major' && ' ', t.bump === 'major' && breaking()), ...(upgrading ? ['-'] : []), 'tool',
-      h('td', { class: 'long' }, t.places.join(', ')),
-    ]),
     ...entries.map(({ run, item }) => () => [
       across ? projectLink(run) : h('b', {}, item.name),
-      h('code', {}, item.current), item.compatible ? h('code', {}, item.compatible) : '-', h('code', {}, item.latest),
-      isOutdated(item) ? h('span', {}, tag(item.bump), isRisky(item) && ' ', isRisky(item) && breaking()) : '-', ...(upgrading ? [isOutdated(item) ? upgradedCell({ run, item }) : '-'] : []), typeOf(item),
+      h('code', {}, item.current), item.compatible ? h('code', {}, item.compatible) : '-',
+      h('span', {}, (isOutdated(item) || !item.waiting) && h('code', {}, item.latest), isOutdated(item) && item.waiting && h('br'), waitingText(item)),
+      isOutdated(item) ? h('span', {}, tag(item.bump), isRisky(item) && ' ', isRisky(item) && breaking()) : item.waiting ? tag('waiting') : '-', ...(upgrading ? [isOutdated(item) ? upgradedCell({ run, item }) : '-'] : []), typeOf(item),
       h('td', { class: 'long' }, item.workspaces.map((w) => join(item.root, w)).join(', ')),
     ]),
   ], (cells) => cells())
@@ -260,11 +333,13 @@ function outdatedRow(group, across) {
   const items = group.entries.map((e) => e.item)
   const bump = BUMPS.find((b) => items.some((o) => isOutdated(o) && o.bump === b))
   const deprecated = items.some((o) => o.deprecated)
+  const waiting = items.flatMap((o) => (o.waiting ? [o] : [])).sort((a, b) => (b.waiting?.until ?? '').localeCompare(a.waiting?.until ?? ''))[0]
+  const newer = bump ? items.filter(isOutdated) : waiting ? [] : items
   return disclosure(
     [
-      h('span', {}, bump ? tag(bump) : tag('deprecated')),
-      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(items.map((o) => o.current))), bump && deprecated && tag('deprecated')),
-      h('span', { class: 'change' }, labelled('arrow', 'Latest:'), h('code', {}, few(items.map((o) => o.latest)))),
+      h('span', {}, tag(bump ?? (waiting ? 'waiting' : 'deprecated'))),
+      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(items.map((o) => o.current))), (bump || waiting) && deprecated && tag('deprecated')),
+      h('span', { class: 'change' }, newer.length > 0 && h('div', {}, labelled('arrow', 'Latest:'), h('code', {}, few(newer.map((o) => o.latest)))), waiting && waitingText(waiting)),
       riskCell(items.some(isRisky)),
       pullsCell(group.entries.filter((e) => isOutdated(e.item)), upgradedTo, 'Upgraded'),
       projectsCell(group, across),
@@ -274,7 +349,7 @@ function outdatedRow(group, across) {
 }
 
 const severityRank = (/** @type {Vulnerability} */ v) => SEVERITIES.indexOf(v.severity)
-const bumpRank = (/** @type {Outdated} */ o) => (isOutdated(o) ? BUMPS.indexOf(o.bump) : BUMPS.length)
+const bumpRank = (/** @type {Outdated} */ o) => (isOutdated(o) ? BUMPS.indexOf(o.bump) : o.deprecated ? BUMPS.length : BUMPS.length + 1)
 
 /* ---------- Node.js and package managers ---------- */
 
@@ -365,6 +440,10 @@ function projectsView() {
       const n = outdated.filter((e) => e.item.bump === level).length
       return number(n, level, `${n} ${level} in ${project || 'all projects'}`, hashFor('outdated', { project, level }))
     })
+    if (anyWaiting) {
+      const n = allOutdated.filter((e) => (!run || e.run === run) && e.item.waiting).length
+      outdatedCells.push(number(n, 'later', `${n} waiting in ${project || 'all projects'}`, hashFor('outdated', { project, level: 'waiting' })))
+    }
     for (const [first] of [vulnerabilityCells, outdatedCells]) if (first) startGroup(first)
     return [...vulnerabilityCells, ...outdatedCells]
   }
@@ -393,6 +472,7 @@ function projectsView() {
   }
   const vulnerable = progress(allVulnerabilities, (v) => v.name, fixedTo)
   const newer = progress(outdated, (o) => o.name, upgradedTo)
+  const waiting = unique(allOutdated.filter((e) => e.item.waiting).map((e) => e.item.name)).length
   const changed = allVulnerabilities.some(fixedTo) || outdated.some(upgradedTo)
   const headline = !audited.length ? 'No project could be audited'
     : vulnerable.total ? count(vulnerable.total, 'vulnerable package')
@@ -402,31 +482,32 @@ function projectsView() {
   return [
     h('div', { class: 'summary' },
       h('h1', { tabindex: '-1' }, headline),
-      audited.length > 0 && h('span', {}, newer.total ? `${count(newer.total, 'package')} can be updated` : 'No updates found'),
+      audited.length > 0 && h('span', {}, newer.total ? `${count(newer.total, 'package')} ${countNew ? (newer.total === 1 ? 'has a newer version' : 'have newer versions') : 'can be updated'}` : waiting ? 'Nothing to update now' : 'No updates found'),
       vulnerable.done > 0 && tag('fixed', `${vulnerable.done} of ${vulnerable.total} fixed in pull requests`),
-      newer.done > 0 && tag('fixed', `${newer.done} of ${newer.total} updated in pull requests`)),
+      newer.done > 0 && tag('fixed', `${newer.done} of ${newer.total} updated in pull requests`),
+      waitingSwitch(allOutdated)),
     changed && h('p', { class: 'path' }, 'The numbers below are from before the update.'),
     coverage(),
     h('div', { class: 'scroll', tabindex: '0', role: 'region', 'aria-label': 'Projects' }, h('table', { class: 'matrix' },
       h('thead', {},
         h('tr', {}, h('th', { rowspan: '2', scope: 'col' }, 'Project'), h('th', { rowspan: '2', scope: 'col' }, 'Status'),
           updated && h('th', { rowspan: '2', scope: 'col', class: 'start' }, 'Pull request'),
-          h('th', { colspan: '5', scope: 'colgroup', class: 'start' }, icon('shield'), 'Vulnerable packages'), h('th', { colspan: '3', scope: 'colgroup', class: 'start' }, icon('circleUp'), 'Outdated dependencies'),
+          h('th', { colspan: '5', scope: 'colgroup', class: 'start' }, icon('shield'), 'Vulnerable packages'), h('th', { colspan: anyWaiting ? '4' : '3', scope: 'colgroup', class: 'start' }, icon('circleUp'), 'Outdated dependencies'),
           h('th', { rowspan: '2', colspan: '2', scope: 'colgroup', class: 'start' }, 'Node.js'), h('th', { rowspan: '2', colspan: '3', scope: 'colgroup' }, 'Package manager'),
           h('th', { rowspan: '2', scope: 'col', class: 'n' }, 'Warnings')),
-        h('tr', {}, ...[...SEVERITIES, ...BUMPS].map((t) => h('th', { scope: 'col', class: t === SEVERITIES[0] || t === BUMPS[0] ? 'n start' : 'n' }, icon(KIND_ICONS[t] ?? 'info'), t)))),
+        h('tr', {}, ...[...SEVERITIES, ...BUMPS, ...(anyWaiting ? ['waiting'] : [])].map((t) => h('th', { scope: 'col', title: t === 'waiting' ? WAITING : '', class: t === SEVERITIES[0] || t === BUMPS[0] ? 'n start' : 'n' }, icon(KIND_ICONS[t] ?? 'info'), t)))),
       h('tbody', {}, ...runs.map((run) => h('tr', {},
         h('th', { scope: 'row' }, projectLink(run)), h('td', {}, tag(run.status, STATUS[run.status])), updated && h('td', { class: 'pull start' }, pullCell(run)),
         ...(run.ok
           ? [...numbers(run), ...toolCells(run, true), ...toolCells(run, false), number(warningsOf(run).length, 'incomplete', `${warningsOf(run).length} warnings in ${run.project.name}`, projectHash(run))]
-          : [h('td', { colspan: '14', class: 'error start' }, run.error)])))),
+          : [h('td', { colspan: anyWaiting ? '15' : '14', class: 'error start' }, run.error)])))),
       audited.length > 0 && data.projects.length > 1 && h('tfoot', {}, h('tr', {},
         h('th', { scope: 'row' }, 'Total'), h('td', {}, failed.length ? `${audited.length} of ${data.projects.length}` : ''), updated && h('td', { class: 'start' }),
         ...numbers(null), h('td', { colspan: '5', class: 'start' }), number(warnings, 'incomplete', ''))))),
   ]
 }
 
-/** @typedef {{ view: string, title: string, none: string, levelLabel: string, icon: IconName, levels: readonly string[] }} ListOptions */
+/** @typedef {{ view: string, title: string, none: () => Node, levelLabel: string, icon: IconName, levels: readonly string[] }} ListOptions */
 /**
  * @template T
  * @param {ListOptions} options
@@ -505,8 +586,8 @@ function listView(options, filters, entries, tools, by) {
     reset.setAttribute('href', hashFor(options.view, { view: filters.view }))
     reset.toggleAttribute('hidden', !Object.entries(filters).some(([key, value]) => key !== 'view' && value))
     keepView(filters.view)
-    if (!groups.length && !toolGroups.length) results.replaceChildren(h('p', { class: 'empty' }, failed.some((r) => r.project.name === filters.project) ? 'This project was not audited, so nothing is known about it.'
-      : entries.length || tools.entries.length ? 'Nothing matches these filters.' : options.none))
+    if (!groups.length && !toolGroups.length) results.replaceChildren(failed.some((r) => r.project.name === filters.project) ? emptyState('incomplete', 'This project was not audited', 'Nothing is known about its dependencies.')
+      : entries.length || tools.entries.length ? emptyState('none', 'Nothing matches these filters') : options.none())
   }
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer
@@ -544,13 +625,19 @@ function listView(options, filters, entries, tools, by) {
       change: () => { filters.view = value; change() },
     }), h('span', {}, icon(name)))))
   update()
-  return [h('h1', { tabindex: '-1' }, options.title), coverage(), form, h('div', { class: 'bar' }, status, reset, layout), results]
+  return [h('div', { class: 'summary' }, h('h1', { tabindex: '-1' }, options.title), options.view === 'outdated' && waitingSwitch(allOutdated)), coverage(), form, h('div', { class: 'bar' }, status, reset, layout), results]
 }
+
+/** An empty list of all projects. @param {string} title */
+const nothingFound = (title) => (!audited.length ? emptyState('incomplete', 'No project could be audited')
+  : failed.length || incomplete.length || allTools.some((e) => e.item.state === 'unset') || audited.some((run) => !run.result.tools)
+    ? emptyState('incomplete', title, 'Not everything could be checked. Open a project to see what is missing.')
+    : emptyState('clean', title))
 
 /** @param {Filters} filters */
 const vulnerabilitiesView = (filters) => listView(
   { view: 'vulnerabilities', title: 'Vulnerabilities', levelLabel: 'Severity', icon: 'shield', levels: SEVERITIES,
-    none: audited.length ? 'No known vulnerabilities in what was checked.' : 'No project could be audited.' },
+    none: () => nothingFound('No known vulnerabilities in what was checked') },
   // Their severity is unknown. They rank like "high", which has the same color.
   filters, allVulnerabilities, { entries: allTools.filter((e) => isUnsafe(e.item)), byBump: false, rank: () => SEVERITIES.indexOf('high') }, {
     name: (v) => v.name,
@@ -563,12 +650,12 @@ const vulnerabilitiesView = (filters) => listView(
 
 /** @param {Filters} filters */
 const outdatedView = (filters) => listView(
-  { view: 'outdated', title: 'Outdated', levelLabel: 'Update', icon: 'circleUp', levels: [...BUMPS, 'deprecated'],
-    none: audited.length ? 'No updates found in what was checked.' : 'No project could be audited.' },
+  { view: 'outdated', title: 'Outdated', levelLabel: 'Update', icon: 'circleUp', levels: [...BUMPS, 'deprecated', ...(anyWaiting ? ['waiting'] : [])],
+    none: () => nothingFound('No updates found in what was checked') },
   filters, allOutdated, { entries: allTools.filter((e) => e.item.bump), byBump: true, rank: (t) => (t.bump ? BUMPS.indexOf(t.bump) : BUMPS.length) }, {
     name: (o) => o.name,
-    text: (o) => [o.current, o.latest, o.deprecated ? `deprecated ${o.deprecated}` : '', ...o.workspaces.map((w) => join(o.root, w))].join(' '),
-    level: (o, level) => (level === 'deprecated' ? o.deprecated !== null : isOutdated(o) && o.bump === level),
+    text: (o) => [o.current, o.latest, o.waiting ? `waiting ${o.waiting.version}` : '', o.deprecated ? `deprecated ${o.deprecated}` : '', ...o.workspaces.map((w) => join(o.root, w))].join(' '),
+    level: (o, level) => (level === 'deprecated' ? o.deprecated !== null : level === 'waiting' ? Boolean(o.waiting) : isOutdated(o) && o.bump === level),
     type: (o, type) => typeOf(o) === type,
     rank: bumpRank,
     row: outdatedRow,
@@ -587,6 +674,7 @@ function projectView(run) {
   const vulnerabilities = groupByName(result.vulnerabilities.map((item) => ({ run, item })), (v) => v.name, severityRank)
   const outdated = result.outdated.map((item) => ({ run, item })).sort((a, b) => bumpRank(a.item) - bumpRank(b.item))
   const newer = outdated.filter((e) => isOutdated(e.item))
+  const waiting = outdated.filter((e) => e.item.waiting)
   const tools = (result.tools ?? []).map((item) => ({ run, item }))
   const unsafeTools = tools.filter((e) => isUnsafe(e.item))
   const unsafe = groupTools(unsafeTools)
@@ -594,6 +682,12 @@ function projectView(run) {
   const found = unsafe.length + vulnerabilities.length
   const versions = unsafeTools.length + result.vulnerabilities.length
   const partly = warnings.length > 0 || !result.tools || tools.some((e) => e.item.state === 'unset')
+  const gaps = [
+    warnings.length > 0 && 'Not everything could be checked, see "Not fully checked" above.',
+    !result.tools && 'The versions of Node.js and the package manager were not checked.',
+    tools.some((e) => e.item.state === 'unset') && 'The project does not set every version of Node.js and the package manager, so those were not checked.',
+  ]
+  const later = waiting.length > 0 && `${count(waiting.length, 'newer version is', 'newer versions are')} too new to install yet, see below.`
   const list = h('div', { class: listClass(false) })
   const more = addRows(list, [
     ...unsafe.map((group) => () => toolRow(group, false, false)),
@@ -606,13 +700,17 @@ function projectView(run) {
     ...run.updates.map((u) => updateNotice(u, run)),
     warnings.length > 0 && h('div', { class: 'notice' }, h('h2', {}, icon('triangle'), 'Not fully checked'), h('ul', {}, ...warnings.map((w) => h('li', {}, w)))),
     h('h2', {}, icon('shield'), `Vulnerabilities (${found}${found < versions ? `, in ${versions} versions` : ''})`),
-    found ? list : h('p', {}, partly ? 'No known vulnerabilities in what was checked.' : 'No known vulnerabilities.'),
+    found ? list : partly ? emptyState('incomplete', 'No known vulnerabilities in what was checked', ...gaps) : emptyState('clean', 'No known vulnerabilities'),
     more,
     result.tools && h('h2', {}, icon('terminal'), 'Node.js and package manager'),
     result.tools && h('p', { class: 'path' }, 'From package.json, version files, Dockerfiles and GitHub workflows. "Version" is the newest release that the project allows.'),
     result.tools && toolTable(tools, false),
     h('h2', {}, icon('circleUp'), `Outdated (${newerTools.length + newer.length})`),
-    newerTools.length + newer.length ? outdatedTable(newer, 'Outdated', false, newerTools) : h('p', {}, partly ? 'No updates found in what was checked.' : 'Everything is up to date.'),
+    newerTools.length + newer.length ? projectTable(newer, 'Outdated', false, newerTools)
+      : partly ? emptyState('incomplete', 'No updates found in what was checked', later, ...gaps)
+      : later ? emptyState('waiting', 'No newer version can be installed now', later) : emptyState('clean', 'Everything is up to date'),
+    waiting.length > 0 && h('h2', {}, icon('clock'), `Too new to install yet (${waiting.length})`),
+    ...(waiting.length ? [...agePolicy(run), projectTable(waiting, 'Too new to install yet', true)] : []),
     outdated.some((e) => e.item.deprecated) && h('h2', {}, icon('archive'), 'Deprecated'),
     outdated.some((e) => e.item.deprecated) && deprecations(outdated, false),
     h('h2', {}, icon('tree'), 'Workspaces'),
@@ -634,16 +732,23 @@ document.body.append(
     timeAgo(data.date)),
   view)
 
+let lastLayout = ''
 /** The other tab opens in the same view, grouped or list. @param {string} layout */
 function keepView(layout) {
-  VIEWS.forEach(([name], i) => name && links[i]?.setAttribute('href', hashFor(name, { view: layout })))
+  lastLayout = layout
+  VIEWS.forEach(([name], i) => links[i]?.setAttribute('href', hashFor(name, name ? { view: layout } : {})))
 }
 
 function render() {
   const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)
   const params = new URLSearchParams(query)
   const filters = /** @type {Filters} */ (Object.fromEntries(Object.keys(NO_FILTERS).map((key) => [key, params.get(key) ?? ''])))
-  const run = path.startsWith('project/') && data.projects.find((r) => projectHash(r) === `#/${path}`)
+  countNew = anyWaiting && params.get('new') === '1'
+  hideNew.checked = !countNew
+  keepView(lastLayout)
+  const run = path.startsWith('project/') && data.projects.find((r) => `project/${encodeURIComponent(r.project.name)}` === path)
+  // The page of a project has a table for each, so the switch is not there and changes nothing.
+  showNew(countNew && !run)
   const content = run ? projectView(run) : path === 'vulnerabilities' ? vulnerabilitiesView(filters) : path === 'outdated' ? outdatedView(filters) : projectsView()
   view.replaceChildren(...content.filter((c) => c instanceof Node))
   VIEWS.forEach(([name], i) => {

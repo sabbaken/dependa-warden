@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { posix } from 'node:path'
 import { audit as auditProject } from '../audit.ts'
 import { detect } from '../detect.ts'
+import { waitingIn } from '../report.ts'
 import { HOME, type Project } from '../store.ts'
 import { AgentBlocked, openAgent } from './agent.ts'
 import { checkLabel, openPackages, selectChecks, type CheckRun } from './checks.ts'
@@ -116,7 +117,8 @@ async function work(
     const remaining = remainingIn(scope, remainingOf(before.audit))
     const skipped = skipBreaking && targetNames(before.audit, { ...scope, skipBreaking: false }).length > 0
     if (goal === 'latest') {
-      return { status: 'nothing', reason: skipped ? 'skipped' : 'up-to-date', message: skipped ? SKIPPED : only ? `No newer version of ${only}.` : 'No newer versions of the direct dependencies.', remaining, warnings }
+      const early = waitingIn(before.audit).some((o) => !only || o.name === only)
+      return { status: 'nothing', reason: skipped ? 'skipped' : 'up-to-date', message: skipped ? SKIPPED : early ? 'The newer versions are too new for the minimum release age.' : only ? `No newer version of ${only}.` : 'No newer versions of the direct dependencies.', remaining, warnings }
     }
     return {
       status: 'nothing', reason: skipped ? 'skipped' : remaining.length ? 'no-safe-versions' : 'no-vulnerabilities',

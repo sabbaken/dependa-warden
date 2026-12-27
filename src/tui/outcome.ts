@@ -1,6 +1,7 @@
 import { checkLabel } from '../fix/checks.ts'
 import { targetNames } from '../fix/scope.ts'
 import type { FixOutcome, Goal, Step } from '../fix/types.ts'
+import { waitingIn } from '../report.ts'
 import type { ProjectRun } from '../run.ts'
 import { short } from '../store.ts'
 import type { Style } from './text.ts'
@@ -30,8 +31,15 @@ const SHOWN = 6
 const some = (names: string[], separator = ', ') =>
   `${names.slice(0, SHOWN).join(separator)}${names.length > SHOWN ? `${separator}and ${names.length - SHOWN} more` : ''}`
 
+/** Versions that the upgrade leaves out, because the package manager would refuse them now. */
+function tooNew({ result }: ProjectRun & { ok: true }, goal: Goal): string[] {
+  const names = goal === 'latest' ? [...new Set(waitingIn(result).map((o) => `${o.name} ${o.waiting.version}`))] : []
+  return names.length ? [`Too new to install yet: ${some(names)}.`] : []
+}
+
 /** The findings that are not updated for this goal, and why: they may break and are skipped, or have no safe version. */
-export function leftOut({ result }: ProjectRun & { ok: true }, goal: Goal, skipBreaking: boolean): View | null {
+export function leftOut(run: ProjectRun & { ok: true }, goal: Goal, skipBreaking: boolean): View | null {
+  const { result } = run
   const names = (skip: boolean) => targetNames(result, { goal, package: null, skipBreaking: skip })
   const wanted = names(skipBreaking)
   const risky = names(false).filter((name) => !wanted.includes(name))
@@ -42,7 +50,7 @@ export function leftOut({ result }: ProjectRun & { ok: true }, goal: Goal, skipB
     word: `NOT UPDATED: ${risky.length ? 'may break' : 'no safe version yet'}`,
     lines: [
       ...(risky.length ? [`Skipped, may break: ${some(risky)}.`] : []),
-      ...(hopeless.length ? [`Still vulnerable, no safe version yet: ${some(hopeless)}.`] : []), ...unchecked(result.warnings),
+      ...(hopeless.length ? [`Still vulnerable, no safe version yet: ${some(hopeless)}.`] : []), ...tooNew(run, goal), ...unchecked(result.warnings),
     ],
   }
 }
@@ -53,8 +61,8 @@ export function skipReason(run: ProjectRun, goal: Goal, skipBreaking = false): V
   if (targetNames(run.result, { goal, package: null, skipBreaking }).length) return null
   const { warnings } = run.result
   return leftOut(run, goal, skipBreaking) ?? (warnings.length
-    ? { mark: ['?', 'yellow'], word: 'NOT UPDATED: audit incomplete', lines: [`No ${goal === 'safe' ? 'vulnerabilities' : 'newer versions'} found so far.`, ...unchecked(warnings)] }
-    : { mark: ['✓', 'green'], word: 'nothing to update', lines: [] })
+    ? { mark: ['?', 'yellow'], word: 'NOT UPDATED: audit incomplete', lines: [`No ${goal === 'safe' ? 'vulnerabilities' : 'newer versions'} found so far.`, ...tooNew(run, goal), ...unchecked(warnings)] }
+    : { mark: ['✓', 'green'], word: 'nothing to update', lines: tooNew(run, goal) })
 }
 
 export function outcomeView(outcome: FixOutcome): View {

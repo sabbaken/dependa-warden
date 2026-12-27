@@ -6,6 +6,8 @@ export interface Advisory { id: number; url: string; title: string; severity: Se
 export interface Packument {
   'dist-tags': Record<string, string>
   versions: Record<string, { deprecated?: string | boolean }>
+  /** The last change of any kind, so no version is newer. */
+  modified?: string
 }
 
 async function request<T>(path: string, init: RequestInit = {}, base = REGISTRY): Promise<T> {
@@ -83,17 +85,22 @@ export const fetchNodeReleases = once(async () => {
 export const fetchNodeSchedule = once(() => request<NodeSchedule>('/nodejs/Release/main/schedule.json', {}, 'https://raw.githubusercontent.com'))
 
 const limit = limiter(16)
-const cache = new Map<string, Promise<Packument>>()
-
-export function fetchPackument(name: string): Promise<Packument> {
-  let hit = cache.get(name)
-  if (!hit) {
-    hit = limit(() =>
-      request<Packument>(`/${name.replace('/', '%2f')}`, { headers: { accept: 'application/vnd.npm.install-v1+json' } }),
-    )
-    cache.set(name, hit)
-    // A failure is not an answer: the next audit in this process asks again.
-    hit.catch(() => cache.delete(name))
+/** Asks once for each package in this process. A failure is not an answer: the next audit asks again. */
+function oncePerPackage<T>(ask: (path: string) => Promise<T>) {
+  const cache = new Map<string, Promise<T>>()
+  return (name: string): Promise<T> => {
+    let hit = cache.get(name)
+    if (!hit) {
+      hit = limit(() => ask(`/${name.replace('/', '%2f')}`))
+      cache.set(name, hit)
+      hit.catch(() => cache.delete(name))
+    }
+    return hit
   }
-  return hit
 }
+
+export const fetchPackument = oncePerPackage((path) =>
+  request<Packument>(path, { headers: { accept: 'application/vnd.npm.install-v1+json' } }))
+/** When each version was published. Only the full answer has it, which can be many megabytes, so ask only if it matters. */
+export const fetchReleaseTimes = oncePerPackage(async (path) =>
+  (await request<{ time?: Record<string, string> }>(path, { headers: { accept: 'application/json' } })).time ?? {})

@@ -15,7 +15,7 @@ process.env.DEPENDA_WARDEN_HOME = join(home, 'data')
 const bin = join(home, 'bin')
 process.env.FAKE_HOME = home
 process.env.PATH = `${bin}:${process.env.PATH}`
-Object.assign(process.env, { GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' })
+Object.assign(process.env, { HOME: home, XDG_CONFIG_HOME: join(home, 'config'), GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' })
 
 // The tests must not depend on the disk of this computer.
 const disk = { bavail: 100, bsize: 1e9 }

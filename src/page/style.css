@@ -23,6 +23,9 @@ h2 { font-size: 16px; margin: 28px 0 8px; }
 p { margin: 0 0 6px; }
 .summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 6px; }
 .summary h1 { margin: 0; }
+.switch { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--dim); cursor: pointer; }
+.switch:hover { color: var(--text); }
+.switch input { margin: 0; accent-color: var(--link); }
 [hidden] { display: none !important; }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .icon { width: 1.15em; height: 1.15em; margin-right: 0.4em; vertical-align: -0.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -53,6 +56,7 @@ noscript { display: block; padding: 24px; }
 
 .tag { position: relative; display: inline-block; padding: 0 7px; border-radius: 4px; font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; vertical-align: 1px; }
 .tag, .info, .patch { background: var(--soft); color: var(--text); }
+.waiting { background: var(--soft); color: var(--dim); }
 .critical { background: var(--critical-bg); color: var(--critical); }
 .high, .vulnerable, .eol { background: var(--high-bg); color: var(--high); }
 .moderate, .incomplete, .unchecked, .unset, .deprecated, .breaking { background: var(--moderate-bg); color: var(--moderate); }
@@ -78,8 +82,18 @@ tfoot th, tfoot td { border-bottom: 0; }
 td b, td a, tbody th { display: inline-block; max-width: 420px; white-space: normal; overflow-wrap: break-word; }
 td.long { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 
+/* Fixed widths, so the columns of both tables of a project line up. "Used by" takes the rest. */
+.aligned { table-layout: fixed; width: 100%; min-width: 1100px; }
+.aligned td { white-space: normal; overflow-wrap: anywhere; }
+.col-name { width: 270px; }
+.col-version { width: 105px; }
+.col-update { width: 170px; }
+.col-pr { width: 190px; }
+.col-type { width: 95px; }
+.col-date { width: 190px; }
+
 .matrix { width: 100%; margin-top: 16px; }
-.matrix th, .matrix td { padding: 6px 8px; border: 1px solid var(--bg); border-bottom-color: var(--line); font-variant-numeric: tabular-nums; }
+.matrix th, .matrix td { padding: 6px; border: 1px solid var(--bg); border-bottom-color: var(--line); font-variant-numeric: tabular-nums; }
 /* Above the badges that scroll under it. At -1px, because they would show through its left border. */
 .matrix th:first-child:not(.n) { display: table-cell; position: sticky; left: -1px; z-index: 1; background: var(--bg); min-width: 130px; max-width: 320px; padding-left: 0; white-space: normal; overflow-wrap: anywhere; }
 /* The line between groups of columns. */
@@ -90,11 +104,11 @@ td.long { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .matrix .tool .done { color: var(--clean); }
 .matrix .n { width: 60px; text-align: right; white-space: nowrap; }
 .matrix td.n { font-weight: 600; }
-.matrix td.n a { display: block; margin: -6px -8px; padding: 6px 8px; color: inherit; text-decoration: none; white-space: nowrap; overflow-wrap: normal; }
+.matrix td.n a { display: block; margin: -6px; padding: 6px; color: inherit; text-decoration: none; white-space: nowrap; overflow-wrap: normal; }
 .matrix td.n a:hover { text-decoration: underline; }
 .matrix td.n a:focus-visible { outline-offset: -2px; }
 .matrix .pull a { white-space: nowrap; overflow-wrap: normal; }
-.matrix .zero { color: var(--dim); font-weight: 400; }
+.matrix .zero, .matrix td.later { color: var(--dim); font-weight: 400; }
 .matrix .error { white-space: normal; overflow-wrap: anywhere; background: var(--critical-bg); color: var(--critical); }
 .matrix thead [colspan]:not([rowspan]) { text-align: center; }
 
@@ -159,9 +173,14 @@ button:hover { background: var(--soft); }
 .pulls { display: flex; flex-wrap: wrap; align-items: start; align-content: start; gap: 4px; color: var(--dim); }
 a.tag { text-decoration: none; }
 a.tag:hover { text-decoration: underline; }
-.change, .where { color: var(--dim); }
+.change, .where, .until { color: var(--dim); }
 .body { padding: 8px 4px 16px 30px; }
-.empty { padding: 16px 0; }
+.empty { display: flex; align-items: center; gap: 14px; margin: 8px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
+.empty p { margin: 0; color: var(--dim); overflow-wrap: anywhere; }
+.empty .headline { color: var(--text); font-weight: 600; }
+.badge { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; }
+.badge.none { background: var(--soft); color: var(--dim); }
+.badge .icon { width: 20px; height: 20px; margin: 0; }
 .advisories, .notes { margin: 0 0 10px; padding: 0; list-style: none; }
 .advisories li { display: flex; align-items: baseline; gap: 8px; margin: 4px 0; overflow-wrap: anywhere; }
 .advisories li > :last-child { min-width: 0; }
@@ -172,6 +191,7 @@ a.tag:hover { text-decoration: underline; }
   header { padding: 0 14px; }
   nav a { height: 36px; }
   header time { display: none; }
+  .switch { margin-left: 0; }
   .title { width: 100%; }
   main { padding: 18px 14px 48px; }
   .list summary, .list.alone summary, .list.updated summary, .list.updated.alone summary { grid-template-columns: 14px 108px minmax(0, 1fr); }

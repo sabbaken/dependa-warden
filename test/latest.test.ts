@@ -7,7 +7,7 @@ import { after, mock, test } from 'node:test'
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'dependa-warden-latest-')))
 process.env.DEPENDA_WARDEN_HOME = join(home, 'data')
-Object.assign(process.env, { GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' })
+Object.assign(process.env, { HOME: home, XDG_CONFIG_HOME: join(home, 'config'), GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' })
 writeFileSync(join(home, 'gitconfig'), '[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = trunk\n')
 after(() => rmSync(home, { recursive: true, force: true }))
 const { auditLatest } = await import('../src/latest.ts')
