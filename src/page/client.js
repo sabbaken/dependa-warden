@@ -523,7 +523,7 @@ function listView(options, filters, entries, tools, by) {
   const select = (key, label, name, choices) => h('label', { class: 'field', title: label }, icon(name), h('select', {
     'aria-label': label,
     change: (event) => { filters[key] = /** @type {HTMLSelectElement} */ (event.target).value; change() },
-  }, ...choices.map(([value, text]) => h('option', { value, selected: filters[key] === value }, text))))
+  }, ...choices.map(([value, text]) => h('option', { value, selected: filters[key] === value }, text))), icon('chevronDown'))
 
   const reset = h('a', { class: 'reset' }, icon('x'), 'Clear filters')
   const form = h('form', { class: 'filters', submit: (event) => event.preventDefault() },
@@ -628,8 +628,9 @@ const view = h('main')
 /** @type {[string, string, IconName][]} */
 const VIEWS = [['', 'Projects', 'folder'], ['vulnerabilities', 'Vulnerabilities', 'shield'], ['outdated', 'Outdated', 'circleUp']]
 const links = VIEWS.map(([name, text, symbol]) => h('a', { href: hashFor(name) }, icon(symbol), h('span', { class: 'label', 'data-text': text }, text)))
+const back = h('a', { class: 'back' }, icon('chevronLeft'), logo(), 'Dependa Warden')
 document.body.append(
-  h('header', {}, h('span', { class: 'title' }, h('a', { class: 'back', href: 'index.html', title: 'All reports', 'aria-label': 'All reports' }, icon('chevronLeft')), logo(), 'Dependa Warden'), h('nav', { 'aria-label': 'Views' }, ...links),
+  h('header', {}, h('span', { class: 'title' }, back), h('nav', { 'aria-label': 'Views' }, ...links),
     timeAgo(data.date)),
   view)
 
@@ -649,6 +650,11 @@ function render() {
     if (name === (run ? null : path)) links[i]?.setAttribute('aria-current', 'page')
     else links[i]?.removeAttribute('aria-current')
   })
+  // One level up, wherever the user came from: to the projects of this report, and from there to all reports.
+  const [parent, label] = run || path === 'vulnerabilities' || path === 'outdated' ? [hashFor(''), 'Projects'] : ['index.html', 'All reports']
+  back.setAttribute('href', parent)
+  back.title = label
+  back.setAttribute('aria-label', `Dependa Warden, back to ${label}`)
   document.title = `${run ? run.project.name : VIEWS.find(([name]) => name === path)?.[1] ?? 'Projects'} - Dependa Warden`
 }
 render()

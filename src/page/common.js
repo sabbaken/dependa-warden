@@ -45,6 +45,7 @@ const ICONS = {
   bot: 'M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2M2 14h2M20 14h2M15 13v2M9 13v2',
   branch: 'M15 6a9 9 0 0 0-9 9V3M15 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
   check: 'M20 6 9 17l-5-5',
+  chevronDown: 'm6 9 6 6 6-6',
   chevronLeft: 'm15 18-6-6 6-6',
   circleAlert: `${CIRCLE}M12 8v4M12 16h.01`,
   circleCheck: `${CIRCLE}M16 9l-5.5 5.5L8 12`,

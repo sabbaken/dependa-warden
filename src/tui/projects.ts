@@ -26,21 +26,26 @@ export function columnWidths(space: number, names: number, paths: number, audit:
 export function projectsScreen(app: App): Screen & { load(focus?: string): Promise<void> } {
   let state: 'loading' | 'ready' | { error: string } = 'loading'
   let audits = new Map<string, LastAudit>()
+  /** All projects are selected at the start; later loads keep what the user chose. */
+  let first = true
   /** 0 is the "All" row. */
   let cursor = 0
   let offset = 0
   let page = 1
 
   async function load(focus?: string) {
+    let selectAll = false
     try {
       app.projects = await loadProjects()
       state = 'ready'
+      selectAll = first
+      first = false
     } catch (error) {
       state = { error: (error as Error).message }
       app.projects = []
     }
     const names = app.projects.map((p) => p.name)
-    app.selected = new Set(names.filter((n) => app.selected.has(n) || n === focus))
+    app.selected = new Set(names.filter((n) => selectAll || app.selected.has(n) || n === focus))
     if (focus) cursor = names.indexOf(focus) + 1
     cursor = Math.min(cursor, names.length)
     app.changed()

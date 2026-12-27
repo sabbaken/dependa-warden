@@ -6,8 +6,8 @@ class DependaWarden < Formula
   url "@URL@"
   sha256 "@SHA256@"
 
-  depends_on "pnpm" => :build
-  depends_on "node"
+  depends_on "pnpm@12" => :build
+  depends_on "node@26"
 
   def install
     system "pnpm", "install", "--prod", "--frozen-lockfile", "--ignore-scripts",
@@ -17,7 +17,7 @@ class DependaWarden < Formula
     # PATH itself stays as it is, for the tools that an update runs in a project.
     (bin/"dependa-warden").write <<~SH
       #!/bin/sh
-      exec "#{formula_opt_bin("node")}/node" "#{libexec}/src/cli.ts" "$@"
+      exec "#{formula_opt_bin("node@26")}/node" "#{libexec}/src/cli.ts" "$@"
     SH
   end
 

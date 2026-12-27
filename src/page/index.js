@@ -72,7 +72,7 @@ function update() {
 const select = (key, label, name, choices) => h('label', { class: 'field', title: label }, icon(name), h('select', {
   'aria-label': label,
   change: (event) => { filters[key] = /** @type {HTMLSelectElement} */ (event.target).value; change() },
-}, ...choices.map(([value, text]) => h('option', { value, selected: filters[key] === value }, text))))
+}, ...choices.map(([value, text]) => h('option', { value, selected: filters[key] === value }, text))), icon('chevronDown'))
 
 /** Shows the filters of the URL. */
 function render() {

@@ -1,6 +1,13 @@
-# dependa-warden
+<img src="assets/logo.png" alt="" width="160">
+
+# Dependa Warden
 
 Audits dependencies across several local Node.js projects, and can update them with Claude Code, one pull request at a time.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/report-dark.png">
+  <img src="assets/report-light.png" alt="A report on five projects, one for each status: failed, incomplete, vulnerable, outdated and clean">
+</picture>
 
 ## Install
 

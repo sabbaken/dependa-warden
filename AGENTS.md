@@ -3,6 +3,7 @@
 CLI that audits dependencies across several local Node.js / JavaScript / TypeScript repositories. Other ecosystems are out of scope.
 
 - Node runs the TypeScript directly, there is no build step. Use only erasable TypeScript syntax and `.ts` import extensions.
+- This project uses the newest Node.js 26 and the newest pnpm 12. Only the major versions are set (`.nvmrc`, `engines`, the Homebrew formula); do not pin exact ones.
 - Checks: `pnpm typecheck && pnpm test`.
 - An audit is read-only: it reads lockfiles and package.json files and asks git, the npm registry and, for Node.js releases and their end of support, nodejs.org and raw.githubusercontent.com. It never installs or runs anything in the audited project.
 - An audit checks the newest commit of the default branch of `origin`, not the user's folder (`latest.ts`): it fetches that commit and reads the files from git, without a checkout and without changing refs. If the fetch fails, the project fails.
@@ -10,7 +11,8 @@ CLI that audits dependencies across several local Node.js / JavaScript / TypeScr
 - `toolchain.ts` checks the versions of Node.js and of the package managers in use, wherever the project sets them (package.json, version files, Dockerfiles, GitHub workflows). A range or a tag like `node:26` counts as the newest release that it allows. A version that cannot be read is a warning; one that is not set is only shown as "not set". Updates (`src/fix/`) do not change these versions. One with known vulnerabilities or past its end of life makes a project "vulnerable", like a package does; one that is only old makes it "outdated". In the HTML page the lists "Vulnerabilities" (end of life or vulnerable) and "Outdated" show them too, before the packages; the numbers by level in the tables count only packages.
 - Markdown and JSON reports are for agents, one per project. People get one self-contained HTML page per run (`src/html.ts`, `src/page/`): no network, and all data in it is untrusted.
 - `reports/index.html` (`contents.ts`, `src/page/index.js`) lists all these pages. It is built from the data inside the pages, after every page written and at every start. The name must not change: people bookmark it. `common.js` is inlined into both kinds of page.
-- The logo is `assets/logo.jpeg`. The pages embed `src/page/logo.png`, a 64x64 copy of it without the white corners, also as the tab icon; make it again when the logo changes.
+- The logo is `assets/logo.jpeg`. The pages embed `src/page/logo.png`, a 64x64 copy of it without the white corners, also as the tab icon; make it again when the logo changes. README.md shows `assets/logo.png`, a 320x320 copy with transparent corners.
+- `node scripts/screenshot.ts` makes the report pictures in README.md (`assets/report-*.png`) from invented projects. Run it when the look of the report changes.
 - `dependa-warden` without arguments is a full-screen interface in `src/tui/`, drawn by hand: a screen returns rows of spans, and `layout.ts` keeps the key hints at the bottom. Actions are checkboxes in `actions.ts` that may need another one first; `run.ts` runs the ticked ones. Never write to the terminal while it is open.
 - Names, paths and errors are untrusted text: put them on the screen only as spans, which `text.ts` cleans and measures.
 - User data (project list, reports) lives in `~/.dependa-warden`. Every start deletes audit reports older than 7 days (`removeOldReports` in `store.ts`), but not the `-fix.log` files. Set `DEPENDA_WARDEN_HOME` to a temporary folder when testing by hand.

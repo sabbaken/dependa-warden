@@ -161,7 +161,9 @@ test('choose projects, audit, see failures, go back with the selection kept', as
       return { date: '', projects: runs, page: '/reports/page.html' }
     },
   })
-  t.press('enter')
+  assert.match(t.screen(), /\[x\] All \(3\)/)
+  assert.match(t.screen(), /3 of 3 selected/)
+  t.press('a', 'enter')
   assert.match(t.screen(), /Nothing is selected/)
   t.press('down', 'space', 'j', 'space')
   assert.match(t.screen(), /\[-\] All \(3\)/)
@@ -196,7 +198,7 @@ test('stopping an audit aborts it and opens nothing', async () => {
       given!.addEventListener('abort', () => reject(given!.reason))
     }),
   })
-  t.press('a', 'enter', 'space', 'enter', 'escape', 'y')
+  t.press('enter', 'space', 'enter', 'escape', 'y')
   await t.until('Audit stopped. Reports saved for 0 of 3')
   assert.ok(signal!.aborted)
   assert.deepEqual(t.calls.opened, [])
@@ -223,7 +225,7 @@ test('updating is locked until the audit is ticked, and unticking the audit lock
 
 test('the action screen shows the lock in words and keeps the ticks', async () => {
   const t = await start()
-  t.press('a', 'enter')
+  t.press('enter')
   assert.match(t.screen(), /❯ \[ \] Audit dependencies/)
   assert.match(t.screen(), /\[ \] Update vulnerable .*locked: tick the audit first/)
   t.press('down', 'space')
@@ -296,7 +298,7 @@ async function startUpdate(note = '', updatePage: Host['updatePage'] = async () 
       return new Promise((resolve, reject) => { end = { resolve: () => resolve([]), reject } })
     },
   })
-  t.press('a', 'enter', 'space', 'down', 'space')
+  t.press('enter', 'space', 'down', 'space')
   if (note) {
     t.press('n')
     t.app.press(key('paste', { text: note }))
@@ -358,7 +360,7 @@ test('the note goes to one update only', async () => {
 
 test('the note can be written only for a ticked update, and is shown, cancelled and removed', async () => {
   const t = await start()
-  t.press('a', 'enter', 'n')
+  t.press('enter', 'n')
   assert.match(t.screen(), /Tick the update first/)
   t.press('space', 'down', 'space')
   assert.match(footerOf(t.screen()), /n add note/)
@@ -466,7 +468,7 @@ test('each kind of update has its own note, and they run one after the other', a
       return []
     },
   })
-  t.press('a', 'enter', 'space', 'down', 'space', 'n', 'x', 'enter', 'down', 'down', 'down', 'space')
+  t.press('enter', 'space', 'down', 'space', 'n', 'x', 'enter', 'down', 'down', 'down', 'space')
   assert.match(t.screen(), /Note for Claude Code: x[^]*\[x\] Upgrade dependencies to the latest versions/)
   t.press('n')
   assert.match(t.screen(), /Note for the upgrade[^]*only React/)
@@ -495,7 +497,7 @@ test('settings belong to one kind of update: separate pull requests, and nothing
       return []
     },
   })
-  t.press('a', 'enter', 'space')
+  t.press('enter', 'space')
   assert.doesNotMatch(t.screen(), /Separate pull request/)
   t.press('down', 'down', 'space')
   assert.match(t.screen(), /\[ \] Separate pull request for each package[^]*\[ \] Skip versions that may break/)

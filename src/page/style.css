@@ -30,12 +30,15 @@ p { margin: 0 0 6px; }
 .after .icon { width: 0.9em; height: 0.9em; margin: 0 0 0 0.35em; vertical-align: -0.05em; }
 
 /* The title sets the height, so the header is the same on the contents page, which has no tabs. */
-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; padding: 0 24px; background: var(--soft); border-bottom: 1px solid var(--line); }
+/* The background is as wide as the window, the content as wide as in main. */
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; padding: 0 max(24px, 50% - 676px); background: var(--soft); border-bottom: 1px solid var(--line); }
 .title { display: flex; align-items: center; height: 52px; font-weight: 600; }
 .logo { width: 32px; height: 32px; margin-right: 8px; border-radius: 7px; }
-.back { display: inline-grid; place-items: center; width: 28px; height: 28px; margin: 0 4px 0 -8px; border-radius: 5px; color: var(--dim); }
-.back:hover { background: var(--line); color: var(--text); }
-.back .icon { width: 20px; height: 20px; margin: 0; }
+/* The arrow, the logo and the name are one link. The negative margins keep its content in line with the page. */
+.back { display: flex; align-items: center; height: 40px; margin: 0 -10px 0 -8px; padding: 0 10px 0 4px; border-radius: 8px; color: var(--text); text-decoration: none; cursor: pointer; transition: background 0.15s; }
+.back:hover { background: var(--line); }
+.back .icon { width: 20px; height: 20px; margin: 0 8px 0 0; color: var(--dim); transition: color 0.15s, transform 0.15s; }
+.back:hover .icon { color: var(--text); transform: translateX(-2px); }
 nav { display: flex; align-self: stretch; gap: 20px; }
 nav a { display: flex; align-items: center; padding: 3px 0 0; color: var(--dim); text-decoration: none; border-bottom: 3px solid transparent; }
 /* Keeps room for the bold text, so the tabs do not move when another one is selected. */
@@ -112,7 +115,9 @@ td.long { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .filters .check { min-height: 32px; }
 input[type='search'], select, button { height: 32px; max-width: 100%; padding: 0 9px; font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--dim); border-radius: 5px; }
 .field select, .field input { padding-left: 32px; }
-select { max-width: 220px; }
+/* The browser draws its own arrow right at the border and ignores the padding, so the page draws one. */
+select { max-width: 240px; padding-right: 34px; appearance: none; text-overflow: ellipsis; }
+.field select + .icon { left: auto; right: 12px; }
 input[type='search'] { width: 100%; }
 button { cursor: pointer; }
 button:hover { background: var(--soft); }
