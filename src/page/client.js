@@ -62,6 +62,11 @@ const upgrading = data.projects.some((run) => run.updates.some((u) => u.goal ===
 /** @type {Entry<Outdated>[]} */
 const allOutdated = audited.flatMap((run) => run.result.outdated.map((item) => ({ run, item })))
 
+/** Node.js and package managers are not packages, but lists show them too, before the packages. */
+const allTools = audited.flatMap((run) => (run.result.tools ?? []).map((item) => ({ run, item })))
+/** @param {Tool} t */
+const isUnsafe = (t) => t.state === 'eol' || t.state === 'vulnerable'
+
 /** Most urgent first, then the most widely shared. @template T @param {Entry<T>[]} entries @param {(item: T) => string} nameOf @param {(item: T) => number} rank */
 function groupByName(entries, nameOf, rank) {
   /** @type {Map<string, Group<T>>} */
@@ -229,14 +234,21 @@ function vulnerabilityRow(group, across) {
   )
 }
 
-/** @param {Entry<Outdated>[]} entries @param {string} label @param {boolean} across */
-const outdatedTable = (entries, label, across) =>
-  table(label, [across ? 'Project' : 'Package', 'Current', 'Compatible', 'Latest', 'Update', ...(upgrading ? ['Pull request'] : []), 'Type', 'Used by'], entries, ({ run, item }) => [
-    across ? projectLink(run) : h('b', {}, item.name),
-    h('code', {}, item.current), item.compatible ? h('code', {}, item.compatible) : '-', h('code', {}, item.latest),
-    isOutdated(item) ? h('span', {}, tag(item.bump), isRisky(item) && ' ', isRisky(item) && breaking()) : '-', ...(upgrading ? [isOutdated(item) ? upgradedCell({ run, item }) : '-'] : []), typeOf(item),
-    h('td', { class: 'long' }, item.workspaces.map((w) => join(item.root, w)).join(', ')),
-  ])
+/** @param {Entry<Outdated>[]} entries @param {string} label @param {boolean} across @param {Tool[]} [tools] rows before the packages */
+const outdatedTable = (entries, label, across, tools = []) =>
+  table(label, [across ? 'Project' : 'Package', 'Current', 'Compatible', 'Latest', 'Update', ...(upgrading ? ['Pull request'] : []), 'Type', 'Used by'], [
+    ...tools.map((t) => () => [
+      h('b', {}, toolName(t)), ...[t.version, t.compatible, t.latest].map((v) => (v ? h('code', {}, v) : '-')),
+      h('span', {}, t.bump && tag(t.bump), t.bump === 'major' && ' ', t.bump === 'major' && breaking()), ...(upgrading ? ['-'] : []), 'tool',
+      h('td', { class: 'long' }, t.places.join(', ')),
+    ]),
+    ...entries.map(({ run, item }) => () => [
+      across ? projectLink(run) : h('b', {}, item.name),
+      h('code', {}, item.current), item.compatible ? h('code', {}, item.compatible) : '-', h('code', {}, item.latest),
+      isOutdated(item) ? h('span', {}, tag(item.bump), isRisky(item) && ' ', isRisky(item) && breaking()) : '-', ...(upgrading ? [isOutdated(item) ? upgradedCell({ run, item }) : '-'] : []), typeOf(item),
+      h('td', { class: 'long' }, item.workspaces.map((w) => join(item.root, w)).join(', ')),
+    ]),
+  ], (cells) => cells())
 
 /** @param {Entry<Outdated>[]} entries @param {boolean} across */
 const deprecations = (entries, across) =>
@@ -267,26 +279,61 @@ const bumpRank = (/** @type {Outdated} */ o) => (isOutdated(o) ? BUMPS.indexOf(o
 /* ---------- Node.js and package managers ---------- */
 
 /** @param {Tool} t */
+const toolName = (t) => (t.name === 'node' ? 'Node.js' : t.name)
+/** @param {Tool} t */
 const toolState = (t) => (t.state === 'outdated' ? tag(t.bump ?? 'outdated')
   : tag(t.state, { eol: 'end of life', vulnerable: 'vulnerable', unchecked: 'not checked', unset: 'not set', current: 'up to date' }[t.state]))
 
-/** The worst version of each tool in one cell of the table of all projects. @param {Run} run @param {boolean} node */
-function toolCell(run, node) {
+/** Marks a cell as the first of a group of columns: a line separates it from the group before. @param {HTMLElement} cell */
+function startGroup(cell) {
+  cell.classList.add('start')
+  return cell
+}
+
+/** The worst version of each tool in the table of all projects. The name, version and state have their own cells, so that they line up in all rows. @param {Run} run @param {boolean} node */
+function toolCells(run, node) {
   const tools = run.ok ? (run.result.tools ?? []).filter((t) => (t.name === 'node') === node) : []
   // They are sorted, the worst first.
   const worst = tools.filter((t, i) => tools.findIndex((o) => o.name === t.name) === i)
-  return h('td', { class: 'tool' }, ...worst.map((t) => h('div', { title: t.latest ? `Latest: ${t.latest}` : '' },
-    !node && `${t.name} `, t.version && h('code', {}, t.version), ' ',
-    t.state === 'current' ? h('span', { class: 'done', title: 'up to date' }, icon('check'), hidden('up to date')) : toolState(t))), !worst.length && '-')
+  if (!worst.length) return [h('td', { colspan: node ? '2' : '3', class: node && 'start' }, '-')]
+  /** @param {(tool: Tool) => Node | string | null | undefined | false} content @param {boolean} [first] of this group of cells */
+  const cell = (content, first) => h('td', { class: first ? 'tool' : 'tool next' }, ...worst.map((t) => h('div', { title: t.latest ? `Latest: ${t.latest}` : '' }, content(t))))
+  const version = cell((t) => t.version && h('code', {}, t.version), node)
+  return [
+    ...(node ? [startGroup(version)] : [cell((t) => t.name, true), version]),
+    cell((t) => (t.state === 'current' ? h('span', { class: 'done', title: 'up to date' }, icon('check'), hidden('up to date')) : toolState(t))),
+  ]
 }
 
-/** @param {Tool[]} tools */
-const toolTable = (tools) =>
-  table('Node.js and package manager', ['Tool', 'Set to', 'Version', 'Compatible', 'Latest', 'State', 'Where'], tools, (t) => [
-    h('b', {}, t.name === 'node' ? 'Node.js' : t.name), t.declared ? h('td', { class: 'long' }, h('code', {}, t.declared)) : '-',
+/** @param {Entry<Tool>[]} entries @param {boolean} across show projects */
+const toolTable = (entries, across) =>
+  table('Node.js and package manager', [across ? 'Project' : 'Tool', 'Set to', 'Version', 'Compatible', 'Latest', 'State', 'Where'], entries, ({ run, item: t }) => [
+    across ? projectLink(run) : h('b', {}, toolName(t)), t.declared ? h('td', { class: 'long' }, h('code', {}, t.declared)) : '-',
     ...[t.version, t.compatible, t.latest].map((v) => (v ? h('code', {}, v) : '-')),
     h('span', {}, toolState(t), t.endOfLife && ` since ${t.endOfLife}`), h('td', { class: 'long' }, t.places.join(', ') || '-'),
   ])
+
+/** Node.js first, then the package managers. @param {Entry<Tool>[]} entries */
+const groupTools = (entries) => groupByName(entries, toolName, (t) => (t.name === 'node' ? 0 : 1))
+
+/** @param {Group<Tool>} group @param {boolean} across show projects @param {boolean} byBump show the size of the update, not the danger */
+function toolRow(group, across, byBump) {
+  const items = group.entries.map((e) => e.item)
+  const bump = byBump && BUMPS.find((b) => items.some((t) => t.bump === b))
+  const unsafe = items.find((t) => t.state === 'eol') ?? items.find(isUnsafe)
+  const latest = items.flatMap((t) => t.latest ?? [])
+  return disclosure(
+    [
+      h('span', {}, bump ? tag(bump) : unsafe && toolState(unsafe)),
+      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(items.flatMap((t) => t.version ?? []))), bump && unsafe && toolState(unsafe)),
+      h('span', { class: 'change' }, latest.length > 0 && labelled('arrow', 'Latest:'), h('code', {}, few(latest))),
+      riskCell(items.some((t) => t.bump === 'major')),
+      updated && h('span', { class: 'pulls' }),
+      projectsCell(group, across),
+    ],
+    () => [toolTable(group.entries, across), h('p', { class: 'path' }, 'Updates do not change this version. Change it by hand in the files listed under "Where".')],
+  )
+}
 
 /* ---------- Views ---------- */
 
@@ -310,16 +357,16 @@ function projectsView() {
     const project = run?.project.name ?? ''
     const vulnerabilities = allVulnerabilities.filter((e) => !run || e.run === run)
     const outdated = allOutdated.filter((e) => (!run || e.run === run) && isOutdated(e.item))
-    return [
-      ...SEVERITIES.map((level) => {
-        const n = vulnerabilities.filter((e) => e.item.severity === level).length
-        return number(n, level, `${n} ${level} in ${project || 'all projects'}`, hashFor('vulnerabilities', { project, level }))
-      }),
-      ...BUMPS.map((level) => {
-        const n = outdated.filter((e) => e.item.bump === level).length
-        return number(n, level, `${n} ${level} in ${project || 'all projects'}`, hashFor('outdated', { project, level }))
-      }),
-    ]
+    const vulnerabilityCells = SEVERITIES.map((level) => {
+      const n = vulnerabilities.filter((e) => e.item.severity === level).length
+      return number(n, level, `${n} ${level} in ${project || 'all projects'}`, hashFor('vulnerabilities', { project, level }))
+    })
+    const outdatedCells = BUMPS.map((level) => {
+      const n = outdated.filter((e) => e.item.bump === level).length
+      return number(n, level, `${n} ${level} in ${project || 'all projects'}`, hashFor('outdated', { project, level }))
+    })
+    for (const [first] of [vulnerabilityCells, outdatedCells]) if (first) startGroup(first)
+    return [...vulnerabilityCells, ...outdatedCells]
   }
   /** @param {PageUpdate} update @param {Run} run */
   const pullState = (update, run) => {
@@ -351,13 +398,11 @@ function projectsView() {
     : vulnerable.total ? count(vulnerable.total, 'vulnerable package')
     : failed.length || incomplete.length ? 'No known vulnerabilities in what was checked'
     : 'No known vulnerabilities in packages'
-  const unsafe = audited.filter((run) => run.result.tools?.some((t) => t.state === 'eol' || t.state === 'vulnerable')).length
 
   return [
     h('div', { class: 'summary' },
       h('h1', { tabindex: '-1' }, headline),
       audited.length > 0 && h('span', {}, newer.total ? `${count(newer.total, 'package')} can be updated` : 'No updates found'),
-      unsafe > 0 && tag('vulnerable', `Unsafe Node.js or package manager in ${count(unsafe, 'project')}`),
       vulnerable.done > 0 && tag('fixed', `${vulnerable.done} of ${vulnerable.total} fixed in pull requests`),
       newer.done > 0 && tag('fixed', `${newer.done} of ${newer.total} updated in pull requests`)),
     changed && h('p', { class: 'path' }, 'The numbers below are from before the update.'),
@@ -365,19 +410,19 @@ function projectsView() {
     h('div', { class: 'scroll', tabindex: '0', role: 'region', 'aria-label': 'Projects' }, h('table', { class: 'matrix' },
       h('thead', {},
         h('tr', {}, h('th', { rowspan: '2', scope: 'col' }, 'Project'), h('th', { rowspan: '2', scope: 'col' }, 'Status'),
-          updated && h('th', { rowspan: '2', scope: 'col' }, 'Pull request'),
-          h('th', { colspan: '5', scope: 'colgroup' }, icon('shield'), 'Vulnerable packages'), h('th', { colspan: '3', scope: 'colgroup' }, icon('circleUp'), 'Outdated dependencies'),
-          h('th', { rowspan: '2', scope: 'col' }, 'Node.js'), h('th', { rowspan: '2', scope: 'col' }, 'Package manager'),
+          updated && h('th', { rowspan: '2', scope: 'col', class: 'start' }, 'Pull request'),
+          h('th', { colspan: '5', scope: 'colgroup', class: 'start' }, icon('shield'), 'Vulnerable packages'), h('th', { colspan: '3', scope: 'colgroup', class: 'start' }, icon('circleUp'), 'Outdated dependencies'),
+          h('th', { rowspan: '2', colspan: '2', scope: 'colgroup', class: 'start' }, 'Node.js'), h('th', { rowspan: '2', colspan: '3', scope: 'colgroup' }, 'Package manager'),
           h('th', { rowspan: '2', scope: 'col', class: 'n' }, 'Warnings')),
-        h('tr', {}, ...[...SEVERITIES, ...BUMPS].map((t) => h('th', { scope: 'col', class: 'n' }, icon(KIND_ICONS[t] ?? 'info'), t)))),
+        h('tr', {}, ...[...SEVERITIES, ...BUMPS].map((t) => h('th', { scope: 'col', class: t === SEVERITIES[0] || t === BUMPS[0] ? 'n start' : 'n' }, icon(KIND_ICONS[t] ?? 'info'), t)))),
       h('tbody', {}, ...runs.map((run) => h('tr', {},
-        h('th', { scope: 'row' }, projectLink(run)), h('td', {}, tag(run.status, STATUS[run.status])), updated && h('td', { class: 'pull' }, pullCell(run)),
+        h('th', { scope: 'row' }, projectLink(run)), h('td', {}, tag(run.status, STATUS[run.status])), updated && h('td', { class: 'pull start' }, pullCell(run)),
         ...(run.ok
-          ? [...numbers(run), toolCell(run, true), toolCell(run, false), number(warningsOf(run).length, 'incomplete', `${warningsOf(run).length} warnings in ${run.project.name}`, projectHash(run))]
-          : [h('td', { colspan: '11', class: 'error' }, run.error)])))),
+          ? [...numbers(run), ...toolCells(run, true), ...toolCells(run, false), number(warningsOf(run).length, 'incomplete', `${warningsOf(run).length} warnings in ${run.project.name}`, projectHash(run))]
+          : [h('td', { colspan: '14', class: 'error start' }, run.error)])))),
       audited.length > 0 && data.projects.length > 1 && h('tfoot', {}, h('tr', {},
-        h('th', { scope: 'row' }, 'Total'), h('td', {}, failed.length ? `${audited.length} of ${data.projects.length}` : ''), updated && h('td'),
-        ...numbers(null), h('td'), h('td'), number(warnings, 'incomplete', ''))))),
+        h('th', { scope: 'row' }, 'Total'), h('td', {}, failed.length ? `${audited.length} of ${data.projects.length}` : ''), updated && h('td', { class: 'start' }),
+        ...numbers(null), h('td', { colspan: '5', class: 'start' }), number(warnings, 'incomplete', ''))))),
   ]
 }
 
@@ -387,42 +432,51 @@ function projectsView() {
  * @param {ListOptions} options
  * @param {Filters} filters
  * @param {Entry<T>[]} entries
+ * @param {{ entries: Entry<Tool>[], byBump: boolean, rank: (tool: Tool) => number }} tools shown before the packages
  * @param {{ name: (item: T) => string, text: (item: T) => string, level: (item: T, level: string) => boolean, type: (item: T, type: string) => boolean, rank: (item: T) => number, row: (group: Group<T>, across: boolean) => Node }} by
  */
-function listView(options, filters, entries, by) {
+function listView(options, filters, entries, tools, by) {
   const several = data.projects.length > 1
   const results = h('div')
   const status = h('p', { class: 'count', role: 'status' })
   const haystacks = new Map(entries.map((e) => [e, `${e.run.project.name} ${by.name(e.item)} ${by.text(e.item)}`.toLowerCase()]))
+  const toolHaystacks = new Map(tools.entries.map((e) => [e, [e.run.project.name, toolName(e.item), e.item.name, e.item.declared, e.item.version, e.item.latest, e.item.state === 'eol' ? 'end of life' : e.item.state, ...e.item.places].join(' ').toLowerCase()]))
   const names = unique(entries.map((e) => by.name(e.item))).length
 
   /** Projects that the reader closed; they stay closed when the filters change. @type {Set<Run>} */
   const closed = new Set()
 
-  /** @param {Group<T>[]} groups @param {boolean} across */
-  const packageList = (groups, across) => {
+  /** @param {Group<Tool>[]} toolGroups @param {Group<T>[]} groups @param {boolean} across */
+  const packageList = (toolGroups, groups, across) => {
     const list = h('div', { class: listClass(across) })
-    return [list, addRows(list, groups, (group) => by.row(group, across))]
+    return [list, addRows(list, [
+      ...toolGroups.map((group) => () => toolRow(group, across, tools.byBump)),
+      ...groups.map((group) => () => by.row(group, across)),
+    ], (row) => row())]
   }
 
-  /** One section per project, the most urgent first. @param {Entry<T>[]} found */
-  const projectSections = (found) =>
-    unique(found.map((e) => e.run))
+  /** One section per project, the most urgent first. @param {Entry<Tool>[]} foundTools @param {Entry<T>[]} found */
+  const projectSections = (foundTools, found) =>
+    unique([...foundTools, ...found].map((e) => e.run))
       .map((run) => {
         const own = found.filter((e) => e.run === run)
-        return { run, own, rank: Math.min(...own.map((e) => by.rank(e.item))) }
+        const ownTools = foundTools.filter((e) => e.run === run)
+        return { run, own, ownTools, rank: Math.min(...own.map((e) => by.rank(e.item)), ...ownTools.map((e) => tools.rank(e.item))) }
       })
       .sort((a, b) => a.rank - b.rank || b.own.length - a.own.length || a.run.project.name.localeCompare(b.run.project.name))
-      .map(({ run, own }) => {
+      .map(({ run, own, ownTools }) => {
         const groups = groupByName(own, by.name, by.rank)
+        const toolGroups = groupTools(ownTools)
         const levels = options.levels.map((level) => ({ level, n: own.filter((e) => by.level(e.item, level)).length }))
+        const toolNames = toolGroups.map((g) => g.name).join(', ')
         const section = h('details', {
           class: 'project', open: !closed.has(run),
           toggle: () => { section.hasAttribute('open') ? closed.delete(run) : closed.add(run) },
         },
         h('summary', {}, h('h2', {}, icon('folder'), run.project.name), h('span', { class: 'count', title: count(groups.length, 'package') }, icon('package'), groups.length, hidden(groups.length === 1 ? ' package' : ' packages')),
+          toolGroups.length > 0 && h('span', { class: `tag ${tools.byBump ? 'outdated' : 'vulnerable'}` }, icon('terminal'), toolNames),
           ...levels.filter(({ n }) => n).map(({ level, n }) => levelCount(level, n))),
-        ...packageList(groups, false))
+        ...packageList(toolGroups, groups, false))
         return section
       })
 
@@ -434,14 +488,25 @@ function listView(options, filters, entries, by) {
       (!filters.type || by.type(e.item, filters.type)) &&
       words.every((word) => haystacks.get(e)?.includes(word)))
     const groups = groupByName(matching, by.name, by.rank).filter((g) => !filters.shared || projectsOf(g).length > 1)
-    status.textContent = `${groups.length === names ? names : `${groups.length} of ${names}`} ${names === 1 ? 'package' : 'packages'}, ${count(groups.reduce((n, g) => n + g.entries.length, 0), 'finding')}`
-    const content = several && filters.view !== 'list' ? projectSections(groups.flatMap((g) => g.entries)) : packageList(groups, true)
+    const toolGroups = groupTools(tools.entries.filter((e) =>
+      (!filters.project || e.run.project.name === filters.project) &&
+      (!filters.level || (tools.byBump && e.item.bump === filters.level)) &&
+      (!filters.type || filters.type === 'tool') &&
+      words.every((word) => toolHaystacks.get(e)?.includes(word)))).filter((g) => !filters.shared || projectsOf(g).length > 1)
+    const foundTools = toolGroups.flatMap((g) => g.entries)
+    const found = groups.flatMap((g) => g.entries)
+    status.textContent = [
+      ...toolGroups.map((g) => g.name),
+      `${groups.length === names ? names : `${groups.length} of ${names}`} ${names === 1 ? 'package' : 'packages'}`,
+      count(foundTools.length + found.length, 'finding'),
+    ].join(', ')
+    const content = several && filters.view !== 'list' ? projectSections(foundTools, found) : packageList(toolGroups, groups, true)
     results.replaceChildren(...content.filter((c) => c !== null))
     reset.setAttribute('href', hashFor(options.view, { view: filters.view }))
     reset.toggleAttribute('hidden', !Object.entries(filters).some(([key, value]) => key !== 'view' && value))
     keepView(filters.view)
-    if (!groups.length) results.replaceChildren(h('p', { class: 'empty' }, failed.some((r) => r.project.name === filters.project) ? 'This project was not audited, so nothing is known about it.'
-      : entries.length ? 'No package matches these filters.' : options.none))
+    if (!groups.length && !toolGroups.length) results.replaceChildren(h('p', { class: 'empty' }, failed.some((r) => r.project.name === filters.project) ? 'This project was not audited, so nothing is known about it.'
+      : entries.length || tools.entries.length ? 'Nothing matches these filters.' : options.none))
   }
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer
@@ -468,7 +533,7 @@ function listView(options, filters, entries, by) {
     })),
     select('project', 'Project', 'folder', [['', 'All projects'], .../** @type {[string, string][]} */ (data.projects.map((r) => [r.project.name, r.ok ? r.project.name : `${r.project.name} (failed)`]))]),
     select('level', options.levelLabel, options.icon, [['', `Any ${options.levelLabel.toLowerCase()}`], .../** @type {[string, string][]} */ (options.levels.map((l) => [l, l]))]),
-    select('type', 'Type', 'package', [['', 'Any type'], ['production', 'production'], ['dev', 'dev'], ...(options.view === 'vulnerabilities' ? [/** @type {[string, string]} */ (['unused', 'unused'])] : [])]),
+    select('type', 'Type', 'package', [['', 'Any type'], ['production', 'production'], ['dev', 'dev'], ...(options.view === 'vulnerabilities' ? [/** @type {[string, string]} */ (['unused', 'unused'])] : []), ['tool', 'Node.js, package manager']]),
     several && h('label', { class: 'check' }, h('input', {
       type: 'checkbox', checked: Boolean(filters.shared),
       change: (event) => { filters.shared = /** @type {HTMLInputElement} */ (event.target).checked ? '1' : ''; change() },
@@ -484,9 +549,10 @@ function listView(options, filters, entries, by) {
 
 /** @param {Filters} filters */
 const vulnerabilitiesView = (filters) => listView(
-  { view: 'vulnerabilities', title: 'Vulnerable packages', levelLabel: 'Severity', icon: 'shield', levels: SEVERITIES,
+  { view: 'vulnerabilities', title: 'Vulnerabilities', levelLabel: 'Severity', icon: 'shield', levels: SEVERITIES,
     none: audited.length ? 'No known vulnerabilities in what was checked.' : 'No project could be audited.' },
-  filters, allVulnerabilities, {
+  // Their severity is unknown. They rank like "high", which has the same color.
+  filters, allVulnerabilities, { entries: allTools.filter((e) => isUnsafe(e.item)), byBump: false, rank: () => SEVERITIES.indexOf('high') }, {
     name: (v) => v.name,
     text: (v) => [v.version, ...v.advisories.flatMap((a) => [a.title, a.url]), ...v.usedBy.flatMap((u) => [join(v.root, u.workspace), u.path.join(' > ')])].join(' '),
     level: (v, level) => v.severity === level,
@@ -497,9 +563,9 @@ const vulnerabilitiesView = (filters) => listView(
 
 /** @param {Filters} filters */
 const outdatedView = (filters) => listView(
-  { view: 'outdated', title: 'Outdated direct dependencies', levelLabel: 'Update', icon: 'circleUp', levels: [...BUMPS, 'deprecated'],
+  { view: 'outdated', title: 'Outdated', levelLabel: 'Update', icon: 'circleUp', levels: [...BUMPS, 'deprecated'],
     none: audited.length ? 'No updates found in what was checked.' : 'No project could be audited.' },
-  filters, allOutdated, {
+  filters, allOutdated, { entries: allTools.filter((e) => e.item.bump), byBump: true, rank: (t) => (t.bump ? BUMPS.indexOf(t.bump) : BUMPS.length) }, {
     name: (o) => o.name,
     text: (o) => [o.current, o.latest, o.deprecated ? `deprecated ${o.deprecated}` : '', ...o.workspaces.map((w) => join(o.root, w))].join(' '),
     level: (o, level) => (level === 'deprecated' ? o.deprecated !== null : isOutdated(o) && o.bump === level),
@@ -521,22 +587,32 @@ function projectView(run) {
   const vulnerabilities = groupByName(result.vulnerabilities.map((item) => ({ run, item })), (v) => v.name, severityRank)
   const outdated = result.outdated.map((item) => ({ run, item })).sort((a, b) => bumpRank(a.item) - bumpRank(b.item))
   const newer = outdated.filter((e) => isOutdated(e.item))
+  const tools = (result.tools ?? []).map((item) => ({ run, item }))
+  const unsafeTools = tools.filter((e) => isUnsafe(e.item))
+  const unsafe = groupTools(unsafeTools)
+  const newerTools = tools.map((e) => e.item).filter((t) => t.bump)
+  const found = unsafe.length + vulnerabilities.length
+  const versions = unsafeTools.length + result.vulnerabilities.length
+  const partly = warnings.length > 0 || !result.tools || tools.some((e) => e.item.state === 'unset')
   const list = h('div', { class: listClass(false) })
-  const more = addRows(list, vulnerabilities, (group) => vulnerabilityRow(group, false))
+  const more = addRows(list, [
+    ...unsafe.map((group) => () => toolRow(group, false, false)),
+    ...vulnerabilities.map((group) => () => vulnerabilityRow(group, false)),
+  ], (row) => row())
   return [
     ...head,
     result.source && h('p', { class: 'path' }, labelled('branch', 'Audited commit, the latest from origin:', result.source.branch, ' ', h('code', {}, result.source.commit.slice(0, 7)))),
     h('p', { class: 'path' }, labelled('bot', 'Markdown for AI agents:', run.report)),
     ...run.updates.map((u) => updateNotice(u, run)),
     warnings.length > 0 && h('div', { class: 'notice' }, h('h2', {}, icon('triangle'), 'Not fully checked'), h('ul', {}, ...warnings.map((w) => h('li', {}, w)))),
-    h('h2', {}, icon('shield'), `Vulnerable packages (${vulnerabilities.length}${vulnerabilities.length < result.vulnerabilities.length ? `, in ${result.vulnerabilities.length} versions` : ''})`),
-    vulnerabilities.length ? list : h('p', {}, warnings.length ? 'No known vulnerabilities in what was checked.' : 'No known vulnerabilities.'),
+    h('h2', {}, icon('shield'), `Vulnerabilities (${found}${found < versions ? `, in ${versions} versions` : ''})`),
+    found ? list : h('p', {}, partly ? 'No known vulnerabilities in what was checked.' : 'No known vulnerabilities.'),
     more,
     result.tools && h('h2', {}, icon('terminal'), 'Node.js and package manager'),
     result.tools && h('p', { class: 'path' }, 'From package.json, version files, Dockerfiles and GitHub workflows. "Version" is the newest release that the project allows.'),
-    result.tools && toolTable(result.tools),
-    h('h2', {}, icon('circleUp'), `Outdated direct dependencies (${newer.length})`),
-    newer.length ? outdatedTable(newer, 'Outdated direct dependencies', false) : h('p', {}, warnings.length ? 'No updates found in what was checked.' : 'Everything is up to date.'),
+    result.tools && toolTable(tools, false),
+    h('h2', {}, icon('circleUp'), `Outdated (${newerTools.length + newer.length})`),
+    newerTools.length + newer.length ? outdatedTable(newer, 'Outdated', false, newerTools) : h('p', {}, partly ? 'No updates found in what was checked.' : 'Everything is up to date.'),
     outdated.some((e) => e.item.deprecated) && h('h2', {}, icon('archive'), 'Deprecated'),
     outdated.some((e) => e.item.deprecated) && deprecations(outdated, false),
     h('h2', {}, icon('tree'), 'Workspaces'),

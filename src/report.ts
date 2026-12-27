@@ -20,6 +20,8 @@ export function describeTool({ state, bump, endOfLife }: Tool): string {
 }
 /** Tools with a newer version to move to. */
 export const outdatedTools = ({ tools = [] }: AuditResult) => tools.filter((t) => ['eol', 'vulnerable', 'outdated'].includes(t.state))
+/** Tools that are as dangerous as a vulnerable package: with known vulnerabilities, or without security updates. */
+export const unsafeTools = ({ tools = [] }: AuditResult) => tools.filter((t) => t.state === 'eol' || t.state === 'vulnerable')
 
 export function summarize(result: AuditResult) {
   const list = (counts: (readonly [string, number])[]) => counts.map(([k, n]) => `${n} ${k}`).join(', ') || 'none'
@@ -40,7 +42,7 @@ export type Status = 'failed' | 'incomplete' | 'vulnerable' | 'outdated' | 'clea
 export function projectStatus(run: ProjectRun): Status {
   if (!run.ok) return 'failed'
   const { warnings, vulnerabilities, outdated } = run.result
-  return warnings.length ? 'incomplete' : vulnerabilities.length ? 'vulnerable' : outdated.length || outdatedTools(run.result).length ? 'outdated' : 'clean'
+  return warnings.length ? 'incomplete' : vulnerabilities.length || unsafeTools(run.result).length ? 'vulnerable' : outdated.length || outdatedTools(run.result).length ? 'outdated' : 'clean'
 }
 
 export function renderReport(result: AuditResult): string {
@@ -55,7 +57,11 @@ export function renderReport(result: AuditResult): string {
   if (result.warnings.length) out.push('## Not fully checked', '', ...[...new Set(result.warnings)].map((w) => `- ${w}`), '')
 
   out.push('## Vulnerabilities', '')
-  if (!result.vulnerabilities.length) out.push('No known vulnerabilities.', '')
+  const unsafe = unsafeTools(result)
+  if (!result.vulnerabilities.length && !unsafe.length) out.push('No known vulnerabilities.', '')
+  for (const t of unsafe) {
+    out.push(`### ${TOOL_LABELS[t.name]} ${t.version}: ${describeTool(t)}`, '', `- Latest: ${t.latest}${t.bump === 'major' ? ' (may break)' : ''}`, `- Set in: ${t.places.join(', ')}`, '')
+  }
   for (const v of result.vulnerabilities) {
     const fix = v.fix ? `${v.fix}${v.fixIsBreaking ? ' (may break)' : ''}` : 'no fixed version yet'
     out.push(`### ${v.severity}: ${v.name} ${v.version}`, '', `- Fix: ${fix}`)

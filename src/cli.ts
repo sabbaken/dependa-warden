@@ -5,20 +5,20 @@ import { parseArgs, styleText } from 'node:util'
 import { updateIndex } from './contents.ts'
 import { describeRoots, detect } from './detect.ts'
 import { openFile } from './open.ts'
-import { describeSource, summarize } from './report.ts'
+import { describeSource, summarize, unsafeTools } from './report.ts'
 import { runAudit, type ProjectRun } from './run.ts'
 import { addProject, HOME, KEEP_DAYS, lastFailure, latestPage, latestReport, loadProjects, removeOldReports, removeProjects, short, type Project } from './store.ts'
 
-const HELP = `upgrader: audit dependencies across your Node.js projects
+const HELP = `dependa-warden: audit dependencies across your Node.js projects
 
-  upgrader                      choose projects and an action in a full-screen interface
-  upgrader add <folder...>      add projects
-  upgrader remove <name...>     forget projects (their files are not touched)
-  upgrader list                 show projects
-  upgrader audit <name...>      audit some projects
-  upgrader audit --all          audit every project
-  upgrader report               open the latest HTML report in the browser
-  upgrader report <name>        print a project's latest Markdown report
+  dependa-warden                      choose projects and an action in a full-screen interface
+  dependa-warden add <folder...>      add projects
+  dependa-warden remove <name...>     forget projects (their files are not touched)
+  dependa-warden list                 show projects
+  dependa-warden audit <name...>      audit some projects
+  dependa-warden audit --all          audit every project
+  dependa-warden report               open the latest HTML report in the browser
+  dependa-warden report <name>        print a project's latest Markdown report
 
 In the interface you can also update vulnerable dependencies to safe versions,
 and upgrade outdated direct dependencies to the latest ones, with a note for the
@@ -62,7 +62,7 @@ function printRun(run: ProjectRun) {
       ...(run.result.source ? [`  audited:    ${describeSource(run.result)}`] : []),
       `  vulnerable: ${styleText(run.result.vulnerabilities.length ? 'red' : warnings ? 'yellow' : 'green', vulnerabilities)}`,
       `  outdated:   ${outdated}`,
-      ...(tools ? [styleText('yellow', `  tools:      ${tools}`)] : []),
+      ...(tools ? [styleText(unsafeTools(run.result).length ? 'red' : 'yellow', `  tools:      ${tools}`)] : []),
       ...(warnings ? [styleText('yellow', `  ${warnings} warning(s): audit is incomplete, see the report`)] : []),
       `  report:     ${short(run.report)}`,
     ].join('\n'),
@@ -85,7 +85,7 @@ async function pick(names: string[]): Promise<Project[]> {
   const projects = await loadProjects()
   return names.map((name) => {
     const project = projects.find((x) => x.name === name)
-    if (!project) throw new Error(`unknown project "${name}"; run "upgrader list"`)
+    if (!project) throw new Error(`unknown project "${name}"; run "dependa-warden list"`)
     return project
   })
 }
@@ -101,10 +101,10 @@ async function main([command, ...args]: string[]) {
       // Loaded only here, so that the other commands start without the interface.
       return (await import('./tui/main.ts')).startTui()
     case 'add':
-      if (!args.length) throw new Error('usage: upgrader add <folder...>')
+      if (!args.length) throw new Error('usage: dependa-warden add <folder...>')
       return add(args)
     case 'remove':
-      if (!args.length) throw new Error('usage: upgrader remove <name...>')
+      if (!args.length) throw new Error('usage: dependa-warden remove <name...>')
       await pick(args)
       return removeProjects(args)
     case 'list':
@@ -115,14 +115,14 @@ async function main([command, ...args]: string[]) {
         args, allowPositionals: true, options: { all: { type: 'boolean' }, 'no-open': { type: 'boolean' } },
       })
       const projects = values.all ? await loadProjects() : await pick([...new Set(positionals)])
-      if (!projects.length) throw new Error('usage: upgrader audit <name...> | --all [--no-open]')
+      if (!projects.length) throw new Error('usage: dependa-warden audit <name...> | --all [--no-open]')
       return runAudits(projects, process.stdout.isTTY && !values['no-open'])
     }
     case 'report': {
       const [project] = await pick(args.slice(0, 1))
       if (!project) {
         const page = await latestPage()
-        if (!page) throw new Error('no HTML reports yet; run "upgrader audit"')
+        if (!page) throw new Error('no HTML reports yet; run "dependa-warden audit"')
         return showPage(page, true)
       }
       const file = await latestReport(project.name)

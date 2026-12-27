@@ -11,10 +11,10 @@ import type { ProjectRun } from '../src/run.ts'
 import type { Host } from '../src/tui/app.ts'
 import type { Key } from '../src/tui/keys.ts'
 
-const home = await mkdtemp(join(tmpdir(), 'upgrader-'))
-process.env.UPGRADER_HOME = home
+const home = await mkdtemp(join(tmpdir(), 'dependa-warden-'))
+process.env.DEPENDA_WARDEN_HOME = home
 after(() => rm(home, { recursive: true }))
-// Loaded only now, because the store reads UPGRADER_HOME on import.
+// Loaded only now, because the store reads DEPENDA_WARDEN_HOME on import.
 const { canOpen } = await import('../src/open.ts')
 const { ACTIONS, toggleAction } = await import('../src/tui/actions.ts')
 const { App } = await import('../src/tui/app.ts')

@@ -8,7 +8,7 @@ import { renderReport } from './report.ts'
 
 export interface Project { name: string; path: string }
 
-export const HOME = process.env.UPGRADER_HOME ?? join(homedir(), '.upgrader')
+export const HOME = process.env.DEPENDA_WARDEN_HOME ?? join(homedir(), '.dependa-warden')
 const FILE = join(HOME, 'projects.json')
 
 /** The path for display, with the home folder as "~". */

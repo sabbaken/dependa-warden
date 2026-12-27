@@ -95,7 +95,7 @@ export function projectsScreen(app: App): Screen & { load(focus?: string): Promi
       if (state === 'loading') return text('Loading projects…')
       if (state !== 'ready') return text(`✗ ${state.error}`, '', 'Nothing was changed. Fix the file, then press r.')
       if (!app.projects.length) {
-        return text('No projects yet.', '', 'Press n to add the folder of a Node.js project. upgrader only reads it: an audit never changes your files.')
+        return text('No projects yet.', '', 'Press n to add the folder of a Node.js project. dependa-warden only reads it: an audit never changes your files.')
       }
       return { lines: table(columns, rows) }
     },

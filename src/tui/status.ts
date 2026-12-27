@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import type { AuditResult } from '../audit.ts'
-import { projectStatus, summarize, type Status } from '../report.ts'
+import { projectStatus, summarize, unsafeTools, type Status } from '../report.ts'
 import type { ProjectRun } from '../run.ts'
 import { lastFailure, latestReport, type Project } from '../store.ts'
 import type { Style } from './text.ts'
@@ -21,7 +21,7 @@ function describe(result: AuditResult): LastAudit {
   const state = projectStatus({ project: result.project, ok: true, result, report: '' })
   const outdated = outdatedCount(result)
   const text = {
-    failed: 'failed', clean: 'clean', incomplete: 'incomplete', vulnerable: `${result.vulnerabilities.length} vulnerable`,
+    failed: 'failed', clean: 'clean', incomplete: 'incomplete', vulnerable: `${result.vulnerabilities.length + unsafeTools(result).length} vulnerable`,
     outdated: outdated ? `${outdated} outdated` : deprecatedCount(result) ? `${deprecatedCount(result)} deprecated` : 'tools outdated',
   }[state]
   return { state, text, date: result.date }

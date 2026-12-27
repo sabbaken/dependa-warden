@@ -10,7 +10,7 @@ import type { Goal } from './types.ts'
 const MIN_FREE = 2e9
 
 /** An open pull request stops only updates with the same goal. */
-export const BRANCH_PREFIX: Record<Goal, string> = { safe: 'upgrader/security-', latest: 'upgrader/latest-' }
+export const BRANCH_PREFIX: Record<Goal, string> = { safe: 'dependa-warden/security-', latest: 'dependa-warden/latest-' }
 /** The part of the branch name for one package, such as "@types+node-"; "" for all. The name is untrusted. */
 const branchPart = (name: string | null) => (name ? `${name.replaceAll('/', '+').replace(/[^\w@+.-]|\.(?=\.)/g, '_')}-` : '')
 

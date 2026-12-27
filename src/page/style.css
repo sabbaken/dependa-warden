@@ -76,7 +76,13 @@ td.long { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 
 .matrix { width: 100%; margin-top: 16px; }
 .matrix th, .matrix td { padding: 6px 8px; border: 1px solid var(--bg); border-bottom-color: var(--line); font-variant-numeric: tabular-nums; }
-.matrix th:first-child { display: table-cell; position: sticky; left: 0; background: var(--bg); min-width: 130px; max-width: 320px; padding-left: 0; white-space: normal; overflow-wrap: anywhere; }
+/* Above the badges that scroll under it. At -1px, because they would show through its left border. */
+.matrix th:first-child:not(.n) { display: table-cell; position: sticky; left: -1px; z-index: 1; background: var(--bg); min-width: 130px; max-width: 320px; padding-left: 0; white-space: normal; overflow-wrap: anywhere; }
+/* The line between groups of columns. */
+.matrix .start { border-left: 2px solid var(--line); }
+.matrix .tool.next { padding-left: 0; }
+/* One height for text and badges, so the lines of a project with several package managers line up. */
+.matrix .tool div { height: 22px; line-height: 20px; }
 .matrix .tool .done { color: var(--clean); }
 .matrix .n { width: 60px; text-align: right; white-space: nowrap; }
 .matrix td.n { font-weight: 600; }
@@ -86,7 +92,7 @@ td.long { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .matrix .pull a { white-space: nowrap; overflow-wrap: normal; }
 .matrix .zero { color: var(--dim); font-weight: 400; }
 .matrix .error { white-space: normal; overflow-wrap: anywhere; background: var(--critical-bg); color: var(--critical); }
-.matrix [colspan='5'], .matrix [colspan='3'] { text-align: center; }
+.matrix thead [colspan]:not([rowspan]) { text-align: center; }
 
 .reports { margin-top: 8px; }
 .reports table { width: 100%; }
@@ -165,5 +171,5 @@ a.tag:hover { text-decoration: underline; }
   .list .change, .list .risk, .list .where, .list .pulls { grid-column: 3; }
   .list .risk:empty, .list .pulls:empty { display: none; }
   .body { padding-left: 4px; }
-  .matrix th:first-child { min-width: 110px; max-width: 40vw; }
+  .matrix th:first-child:not(.n) { min-width: 110px; max-width: 40vw; }
 }

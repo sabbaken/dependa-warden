@@ -99,8 +99,8 @@ export async function run(command: string, args: string[], { cwd, env, timeout, 
   signal?.throwIfAborted()
   log.write(`\n[${new Date().toISOString()}] $ ${[command, ...args].join(' ')}\n`)
   // Its own session: nothing can prompt on our terminal, and the whole group can be stopped.
-  const mark = `UPGRADER_RUN=${randomUUID()}`
-  const child = spawn(command, args, { cwd, env: { ...env, UPGRADER_RUN: mark.split('=')[1] }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  const mark = `DEPENDA_WARDEN_RUN=${randomUUID()}`
+  const child = spawn(command, args, { cwd, env: { ...env, DEPENDA_WARDEN_RUN: mark.split('=')[1] }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
   let stdout = ''
   let output = ''
   let timedOut = false

@@ -10,8 +10,8 @@ import type { FixTask } from '../src/fix/fix.ts'
 import type { FixOutcome, FixProgress, FixReport } from '../src/fix/types.ts'
 import type { Project } from '../src/store.ts'
 
-const home = realpathSync(mkdtempSync(join(tmpdir(), 'upgrader-fix-')))
-process.env.UPGRADER_HOME = join(home, 'data')
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'dependa-warden-fix-')))
+process.env.DEPENDA_WARDEN_HOME = join(home, 'data')
 const bin = join(home, 'bin')
 process.env.FAKE_HOME = home
 process.env.PATH = `${bin}:${process.env.PATH}`
@@ -179,7 +179,7 @@ describe('fixing a project', { concurrency: 6 }, () => {
     assert.ok(seen.some((p) => p.detail === '$ npm update lodash'))
 
     const [branch] = branches()
-    assert.match(branch!, /^upgrader\/security-/)
+    assert.match(branch!, /^dependa-warden\/security-/)
     assert.deepEqual(git(origin, 'diff', '--name-only', 'trunk', branch!).trim().split('\n'), ['code.txt', 'package-lock.json'])
     assert.equal(git(origin, 'rev-list', '--count', `trunk..${branch}`).trim(), '1')
     const [create] = called('gh', 'pr', 'create')
@@ -270,14 +270,14 @@ describe('fixing a project', { concurrency: 6 }, () => {
   test('an upgrade goes to the latest versions on its own branch, with the note', async () => {
     const { project, branches, called, read, set, worktrees, assertUntouched } = makeProject({}, '() => { bump(); adapt(); return {} }')
     // An open security update does not stop it.
-    set('prs', JSON.stringify([{ url: 'https://github.com/acme/shop/pull/3', headRefName: 'upgrader/security-1', isCrossRepository: false }]))
+    set('prs', JSON.stringify([{ url: 'https://github.com/acme/shop/pull/3', headRefName: 'dependa-warden/security-1', isCrossRepository: false }]))
     const outcome = opened(await fixProject(project, { goal: 'latest', note: 'only lodash' }))
     assert.equal(outcome.goal, 'latest')
     assert.deepEqual(outcome.report.upgrade, {
       upgraded: [{ root: '.', name: 'lodash', from: '4.0.0', to: '4.0.1', latest: '4.0.1', bump: 'patch', dev: false, workspaces: ['.'] }], behind: [],
     })
     assert.deepEqual([outcome.report.fixed.length, outcome.report.alsoChanged], [1, []])
-    assert.match(branches()[0]!, /^upgrader\/latest-/)
+    assert.match(branches()[0]!, /^dependa-warden\/latest-/)
     assert.match(read('prompt-1'), /Upgrade the outdated direct[^]*only lodash[^]*"latest": "4\.0\.1"/)
     const [create] = called('gh', 'pr', 'create')
     assert.equal(create![create!.indexOf('--title') + 1], 'Upgrade dependencies: lodash')
@@ -314,7 +314,7 @@ describe('fixing a project', { concurrency: 6 }, () => {
     assert.ok(second!.status === 'included' && second!.by === 'lodash')
     assert.deepEqual([opened(third!).report.upgrade!.upgraded.map((u) => u.name), third!.package], [['solo'], 'solo'])
     assert.deepEqual(opened(third!).report.upgrade!.behind, [])
-    assert.deepEqual(branches().map((b) => b.replace(/\d+$/, '')).sort(), ['upgrader/latest-lodash-', 'upgrader/latest-solo-'])
+    assert.deepEqual(branches().map((b) => b.replace(/\d+$/, '')).sort(), ['dependa-warden/latest-lodash-', 'dependa-warden/latest-solo-'])
     assert.equal(called('claude', '-p').length, 2)
     assert.match(read('prompt-2'), /for the one package listed below/)
     assert.doesNotMatch(read('prompt-2'), /"package": "lodash"/)
@@ -398,7 +398,7 @@ describe('fixing a project', { concurrency: 6 }, () => {
 
   test('an open pull request from an earlier run is returned; one from a fork does not count', async () => {
     const { project, called, set } = makeProject()
-    const pr = { url: 'https://github.com/acme/shop/pull/3', headRefName: 'upgrader/security-1', isCrossRepository: false }
+    const pr = { url: 'https://github.com/acme/shop/pull/3', headRefName: 'dependa-warden/security-1', isCrossRepository: false }
     set('prs', JSON.stringify([{ ...pr, url: 'fork', isCrossRepository: true }, pr]))
     const outcome = await fixProject(project)
     assert.ok(outcome.status === 'existing' && outcome.url === pr.url)
@@ -602,10 +602,10 @@ test('versions that may break are skipped, and said to be', () => {
 
 test('an open pull request blocks only the same work', () => {
   const stamp = '20261226101112345'
-  assert.ok(isSameWork(`upgrader/latest-${stamp}`, 'latest', null))
-  assert.ok(isSameWork(`upgrader/latest-${stamp}`, 'latest', 'foo'))
-  assert.ok(isSameWork(`upgrader/latest-@types+node-${stamp}`, 'latest', '@types/node'))
-  assert.ok(isSameWork(`upgrader/latest-foo-${stamp}`, 'latest', null))
-  assert.ok(!isSameWork(`upgrader/latest-foo-2-${stamp}`, 'latest', 'foo'))
-  assert.ok(!isSameWork(`upgrader/security-${stamp}`, 'latest', 'foo'))
+  assert.ok(isSameWork(`dependa-warden/latest-${stamp}`, 'latest', null))
+  assert.ok(isSameWork(`dependa-warden/latest-${stamp}`, 'latest', 'foo'))
+  assert.ok(isSameWork(`dependa-warden/latest-@types+node-${stamp}`, 'latest', '@types/node'))
+  assert.ok(isSameWork(`dependa-warden/latest-foo-${stamp}`, 'latest', null))
+  assert.ok(!isSameWork(`dependa-warden/latest-foo-2-${stamp}`, 'latest', 'foo'))
+  assert.ok(!isSameWork(`dependa-warden/security-${stamp}`, 'latest', 'foo'))
 })

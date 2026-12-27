@@ -85,10 +85,12 @@ test('image tags become versions', () => {
   for (const [image, version] of Object.entries(tags)) assert.equal(imageVersion(image), version, image)
 })
 
-test('an old Node.js keeps a project from being clean', () => {
+test('an old Node.js makes a project outdated, an unsafe one vulnerable', () => {
   const project = { name: 'a', path: '/a' }
   const tool: Tool = { name: 'node', state: 'eol', declared: '20', places: [], version: '20.5.0', compatible: null, latest: '26.3.0', bump: 'major', endOfLife: '2020-01-01' }
   const status = (tools: Tool[]) => projectStatus({ project, ok: true, report: '', result: { project, date: '', roots: [], vulnerabilities: [], outdated: [], warnings: [], tools } })
-  assert.equal(status([tool]), 'outdated')
+  assert.equal(status([tool]), 'vulnerable')
+  assert.equal(status([{ ...tool, state: 'vulnerable', endOfLife: null }]), 'vulnerable')
+  assert.equal(status([{ ...tool, state: 'outdated', endOfLife: null }]), 'outdated')
   assert.equal(status([{ ...tool, state: 'current' }]), 'clean')
 })
