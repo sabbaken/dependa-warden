@@ -12,7 +12,8 @@
   "scripts": {
     "start": "node src/cli.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/page",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "release": "scripts/release.sh"
   },
   "dependencies": {
     "semver": "^7.8.6",

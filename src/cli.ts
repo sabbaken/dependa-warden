@@ -19,6 +19,7 @@ const HELP = `dependa-warden: audit dependencies across your Node.js projects
   dependa-warden audit --all          audit every project
   dependa-warden report               open the latest HTML report in the browser
   dependa-warden report <name>        print a project's latest Markdown report
+  dependa-warden --version            print the version
 
 In the interface you can also update vulnerable dependencies to safe versions,
 and upgrade outdated direct dependencies to the latest ones, with a note for the
@@ -91,6 +92,10 @@ async function pick(names: string[]): Promise<Project[]> {
 }
 
 async function main([command, ...args]: string[]) {
+  if (command === '--version' || command === '-v') {
+    const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+    return console.log(manifest.version)
+  }
   // Before the interface opens, because nothing may be printed while it is open.
   await removeOldReports().catch((error: Error) => console.error(styleText('yellow', `Warning: old reports not deleted: ${error.message}`)))
   // Drops the deleted reports from the contents page.
