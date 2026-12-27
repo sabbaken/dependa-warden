@@ -23,6 +23,10 @@ export function h(tag, attrs = {}, ...children) {
   return el
 }
 
+/** The logo beside the product name. The page holds the picture once, as its tab icon. */
+export const logo = () =>
+  h('img', { class: 'logo', src: document.querySelector('link[rel="icon"]')?.getAttribute('href') ?? '', alt: '' })
+
 /*
  * Icons from Lucide (https://lucide.dev), as one path each on a 24x24 grid.
  * ISC License. Copyright (c) 2026 Lucide Icons and Contributors. Permission to use, copy, modify, and/or distribute

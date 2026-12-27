@@ -31,7 +31,7 @@ export function footer(hints: Hint[], columns: number, rows: number): Line[] {
 
 function header(title: string, status: string, columns: number): Line {
   const right: Line = status ? [status, ' '] : []
-  const left = fit([' ', ['dependa-warden', 'bold'], ` › ${title}`], columns - lineWidth(right) - (status ? 2 : 0))
+  const left = fit([' ', ['Dependa Warden', 'bold'], ` › ${title}`], columns - lineWidth(right) - (status ? 2 : 0))
   return [...left, ' '.repeat(Math.max(0, columns - lineWidth(left) - lineWidth(right))), ...right]
 }
 

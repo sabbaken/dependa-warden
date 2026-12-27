@@ -82,7 +82,7 @@ const hash = (text: string) => `'sha256-${createHash('sha256').update(text).dige
 
 /** One self-contained page. The policy allows only our own script and style, and no network. */
 async function renderHtml(title: string, scriptName: string, data: unknown, noscript: string): Promise<string> {
-  const [code, style] = await Promise.all([script(scriptName), asset('style.css')])
+  const [code, style, logo] = await Promise.all([script(scriptName), asset('style.css'), readFile(new URL('./page/logo.png', import.meta.url), 'base64')])
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -92,7 +92,7 @@ async function renderHtml(title: string, scriptName: string, data: unknown, nosc
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>${title}</title>
-<link rel="icon" href="data:,">
+<link rel="icon" type="image/png" href="data:image/png;base64,${logo}">
 <style>${style}</style>
 </head>
 <body>
@@ -109,7 +109,7 @@ const DATA_START = '<script type="application/json" id="data">'
 /** The page of one run. */
 export async function renderPage(date: string, runs: ProjectRun[], outcomes: Outcomes = new Map()): Promise<string> {
   const data: PageData = { date, projects: runs.map((run) => ({ ...run, status: projectStatus(run), updates: (outcomes.get(run.project.name) ?? []).flatMap((o) => pageUpdate(run, o) ?? []) })) }
-  return renderHtml('Dependency audit', 'client.js', data, 'This report needs JavaScript. The same data is in the Markdown and JSON files in the project folders next to this file.')
+  return renderHtml('Dependa Warden', 'client.js', data, 'This report needs JavaScript. The same data is in the Markdown and JSON files in the project folders next to this file.')
 }
 
 /** What the script of the contents page receives, the newest report first. */
@@ -151,4 +151,4 @@ export function summarizePage(html: string): IndexProject[] | null {
 
 /** The contents page: links to all reports. */
 export const renderIndex = (data: IndexData) =>
-  renderHtml('Reports - Dependency audit', 'index.js', data, 'This page needs JavaScript. The reports are the HTML files next to this file.')
+  renderHtml('Reports - Dependa Warden', 'index.js', data, 'This page needs JavaScript. The reports are the HTML files next to this file.')

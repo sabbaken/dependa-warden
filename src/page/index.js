@@ -1,7 +1,7 @@
 // Inlined into the contents page by html.ts, after common.js. Project names are untrusted.
 /** @import { Child, IconName } from './common.js' */
 /** @import { IndexData, IndexProject, IndexReport } from '../html.ts' */
-import { BUMPS, SEVERITIES, STATUS, count, exactTime, externalLink, h, icon, levelCount, pullNumber, table, tag, timeAgo, unique, KIND_ICONS } from './common.js'
+import { BUMPS, SEVERITIES, STATUS, count, exactTime, externalLink, h, icon, levelCount, pullNumber, table, tag, timeAgo, unique, KIND_ICONS, logo } from './common.js'
 
 /** @type {IndexData} */
 const { reports } = JSON.parse(/** @type {HTMLElement} */ (document.getElementById('data')).textContent ?? '')
@@ -95,7 +95,7 @@ function change() {
 }
 
 document.body.append(
-  h('header', {}, h('span', { class: 'title' }, 'Dependency audit')),
+  h('header', {}, h('span', { class: 'title' }, logo(), 'Dependa Warden')),
   h('main', {}, h('h1', {}, 'Reports'), h('p', { class: 'path' }, 'Newest first. The numbers are from the time of the audit, before any update.'), form, status, results))
 render()
 addEventListener('hashchange', render)

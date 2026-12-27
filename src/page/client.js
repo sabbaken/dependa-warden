@@ -8,7 +8,7 @@
 /** @template T @typedef {{ run: Run, item: T }} Entry */
 /** @template T @typedef {{ name: string, entries: Entry<T>[] }} Group */
 
-import { SEVERITIES, BUMPS, STATUS, h, KIND_ICONS, icon, hidden, labelled, tag, levelCount, externalLink, pullNumber, addRows, table, count, unique, timeAgo } from './common.js'
+import { SEVERITIES, BUMPS, STATUS, h, KIND_ICONS, icon, hidden, labelled, tag, levelCount, externalLink, pullNumber, addRows, table, count, unique, timeAgo, logo } from './common.js'
 
 /** @type {PageData} */
 const data = JSON.parse(/** @type {HTMLElement} */ (document.getElementById('data')).textContent ?? '')
@@ -629,7 +629,7 @@ const view = h('main')
 const VIEWS = [['', 'Projects', 'folder'], ['vulnerabilities', 'Vulnerabilities', 'shield'], ['outdated', 'Outdated', 'circleUp']]
 const links = VIEWS.map(([name, text, symbol]) => h('a', { href: hashFor(name) }, icon(symbol), h('span', { class: 'label', 'data-text': text }, text)))
 document.body.append(
-  h('header', {}, h('span', { class: 'title' }, h('a', { class: 'back', href: 'index.html', title: 'All reports', 'aria-label': 'All reports' }, icon('chevronLeft')), 'Dependency audit'), h('nav', { 'aria-label': 'Views' }, ...links),
+  h('header', {}, h('span', { class: 'title' }, h('a', { class: 'back', href: 'index.html', title: 'All reports', 'aria-label': 'All reports' }, icon('chevronLeft')), logo(), 'Dependa Warden'), h('nav', { 'aria-label': 'Views' }, ...links),
     timeAgo(data.date)),
   view)
 
@@ -649,7 +649,7 @@ function render() {
     if (name === (run ? null : path)) links[i]?.setAttribute('aria-current', 'page')
     else links[i]?.removeAttribute('aria-current')
   })
-  document.title = `${run ? run.project.name : VIEWS.find(([name]) => name === path)?.[1] ?? 'Projects'} - Dependency audit`
+  document.title = `${run ? run.project.name : VIEWS.find(([name]) => name === path)?.[1] ?? 'Projects'} - Dependa Warden`
 }
 render()
 addEventListener('hashchange', () => {
