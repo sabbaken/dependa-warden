@@ -4,6 +4,7 @@ import { detect, folder, readGraph, type PackageManager } from './detect.ts'
 import type { LockGraph } from './lockfile/types.ts'
 import { fetchAdvisories, fetchPackument, type Advisory, type Packument } from './registry.ts'
 import type { Project } from './store.ts'
+import { checkTools, findDeclarations, type Tool } from './toolchain.ts'
 
 export const SEVERITIES = ['critical', 'high', 'moderate', 'low', 'info'] as const
 export type Severity = (typeof SEVERITIES)[number]
@@ -44,6 +45,8 @@ export interface AuditResult {
   roots: { path: string; pm: PackageManager; workspaces: { path: string; scripts: string[] }[]; packages: number }[]
   vulnerabilities: Vulnerability[]
   outdated: Outdated[]
+  /** Node.js and package managers; missing in reports of earlier versions. */
+  tools?: Tool[]
   /** Anything that made the audit incomplete. */
   warnings: string[]
 }
@@ -51,15 +54,17 @@ export interface AuditResult {
 const CHECKS = /^(build|lint|typecheck|type-check|test|e2e|check)(:|$)/
 
 export async function audit(project: Project, source = folder(project.path)): Promise<AuditResult> {
-  const { roots, warnings, privateScopes } = await detect(project.path, source)
+  const { roots, files, manifests, warnings, privateScopes } = await detect(project.path, source)
   if (!roots.length) throw new Error('no pnpm, npm or yarn lockfile found')
   const isPublic = (name: string) => !privateScopes.has(name.split('/')[0]!)
   const result: AuditResult = { project, date: new Date().toISOString(), roots: [], vulnerabilities: [], outdated: [], warnings }
   let audited = 0
   let lastError: unknown
 
-  await Promise.all(
-    roots.map(async (root) => {
+  const tools = findDeclarations(files, manifests, source.read, warnings)
+    .then((found) => checkTools(found, roots.map((r) => r.pm), warnings))
+  await Promise.all([
+    ...roots.map(async (root) => {
       let graph: LockGraph
       try {
         graph = await readGraph(project.path, root, source)
@@ -86,7 +91,8 @@ export async function audit(project: Project, source = folder(project.path)): Pr
       result.vulnerabilities.push(...vulnerabilities)
       result.outdated.push(...outdated)
     }),
-  )
+    tools.then((checked) => { result.tools = checked }),
+  ])
   if (!audited) throw lastError
   result.roots.sort((a, b) => a.path.localeCompare(b.path))
   result.vulnerabilities.sort(

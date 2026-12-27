@@ -22,7 +22,7 @@ function describe(result: AuditResult): LastAudit {
   const outdated = outdatedCount(result)
   const text = {
     failed: 'failed', clean: 'clean', incomplete: 'incomplete', vulnerable: `${result.vulnerabilities.length} vulnerable`,
-    outdated: outdated ? `${outdated} outdated` : `${deprecatedCount(result)} deprecated`,
+    outdated: outdated ? `${outdated} outdated` : deprecatedCount(result) ? `${deprecatedCount(result)} deprecated` : 'tools outdated',
   }[state]
   return { state, text, date: result.date }
 }
@@ -53,12 +53,13 @@ export function ago(date: string, now = Date.now()): string {
 /** The findings of a finished project, or why there are none. */
 export function details(run: ProjectRun): string {
   if (!run.ok) return run.error || 'unknown error'
-  const { vulnerabilities, outdated } = summarize(run.result)
+  const { vulnerabilities, outdated, tools } = summarize(run.result)
   const deprecated = deprecatedCount(run.result)
   const warnings = new Set(run.result.warnings).size
   return [
     `vulnerable: ${vulnerabilities}`, `outdated: ${outdated}`,
     ...(deprecated ? [`deprecated: ${deprecated}`] : []),
+    ...(tools ? [tools] : []),
     ...(warnings ? [`${warnings} warning(s), not everything was checked`] : []),
   ].join('; ')
 }

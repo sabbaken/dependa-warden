@@ -54,7 +54,7 @@ function fail(message: string) {
 function printRun(run: ProjectRun) {
   const { name } = run.project
   if (!run.ok) return fail(`\n${name}\n  audit failed: ${run.error}`)
-  const { vulnerabilities, outdated } = summarize(run.result)
+  const { vulnerabilities, outdated, tools } = summarize(run.result)
   const warnings = new Set(run.result.warnings).size
   console.log(
     [
@@ -62,6 +62,7 @@ function printRun(run: ProjectRun) {
       ...(run.result.source ? [`  audited:    ${describeSource(run.result)}`] : []),
       `  vulnerable: ${styleText(run.result.vulnerabilities.length ? 'red' : warnings ? 'yellow' : 'green', vulnerabilities)}`,
       `  outdated:   ${outdated}`,
+      ...(tools ? [styleText('yellow', `  tools:      ${tools}`)] : []),
       ...(warnings ? [styleText('yellow', `  ${warnings} warning(s): audit is incomplete, see the report`)] : []),
       `  report:     ${short(run.report)}`,
     ].join('\n'),

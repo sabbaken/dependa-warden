@@ -1,6 +1,7 @@
 import { posix } from 'node:path'
 import { BUMPS, SEVERITIES, type AuditResult, type Outdated } from './audit.ts'
 import type { ProjectRun } from './run.ts'
+import { TOOL_LABELS, type Tool } from './toolchain.ts'
 
 const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ')
 const table = (head: string[], rows: string[][]) =>
@@ -10,9 +11,21 @@ export function countBy<T extends string>(items: T[], order: readonly T[]) {
   return order.map((key) => [key, items.filter((i) => i === key).length] as const).filter(([, n]) => n > 0)
 }
 
+/** What to know about a version of Node.js or a package manager, in a few words. */
+export function describeTool({ state, bump, endOfLife }: Tool): string {
+  return {
+    eol: `no longer supported since ${endOfLife}`, vulnerable: 'has known vulnerabilities', unchecked: 'not checked',
+    outdated: `${bump} update`, unset: 'not set in the project', current: 'up to date',
+  }[state]
+}
+/** Tools with a newer version to move to. */
+export const outdatedTools = ({ tools = [] }: AuditResult) => tools.filter((t) => ['eol', 'vulnerable', 'outdated'].includes(t.state))
+
 export function summarize(result: AuditResult) {
   const list = (counts: (readonly [string, number])[]) => counts.map(([k, n]) => `${n} ${k}`).join(', ') || 'none'
   return {
+    /** Only versions that need attention; empty if there are none. */
+    tools: outdatedTools(result).map((t) => `${TOOL_LABELS[t.name]} ${t.version} ${describeTool(t)}`).join(', '),
     vulnerabilities: list(countBy(result.vulnerabilities.map((v) => v.severity), SEVERITIES)),
     outdated: list(countBy(result.outdated.filter((o) => o.latest !== o.current).map((o) => o.bump), BUMPS)),
   }
@@ -27,16 +40,17 @@ export type Status = 'failed' | 'incomplete' | 'vulnerable' | 'outdated' | 'clea
 export function projectStatus(run: ProjectRun): Status {
   if (!run.ok) return 'failed'
   const { warnings, vulnerabilities, outdated } = run.result
-  return warnings.length ? 'incomplete' : vulnerabilities.length ? 'vulnerable' : outdated.length ? 'outdated' : 'clean'
+  return warnings.length ? 'incomplete' : vulnerabilities.length ? 'vulnerable' : outdated.length || outdatedTools(run.result).length ? 'outdated' : 'clean'
 }
 
 export function renderReport(result: AuditResult): string {
-  const { vulnerabilities, outdated } = summarize(result)
+  const { vulnerabilities, outdated, tools } = summarize(result)
   const out = [
     `# Audit: ${result.project.name}`, '',
     `- Date: ${result.date}`, `- Folder: ${result.project.path}`,
     ...(result.source ? [`- Audited: latest ${describeSource(result)} from origin, not the files in the folder`] : []),
-    `- Vulnerable packages: ${vulnerabilities}`, `- Outdated direct dependencies: ${outdated}`, '',
+    `- Vulnerable packages: ${vulnerabilities}`, `- Outdated direct dependencies: ${outdated}`,
+    ...(tools ? [`- Node.js and package manager: ${tools}`] : []), '',
   ]
   if (result.warnings.length) out.push('## Not fully checked', '', ...[...new Set(result.warnings)].map((w) => `- ${w}`), '')
 
@@ -64,6 +78,12 @@ export function renderReport(result: AuditResult): string {
   }
   const deprecated = result.outdated.filter((o) => o.deprecated)
   if (deprecated.length) out.push('### Deprecated', '', ...deprecated.map((o) => `- ${o.name} ${o.current}: ${cell(o.deprecated!)}`), '')
+
+  if (result.tools) {
+    out.push('## Node.js and package manager', '', 'From package.json, version files, Dockerfiles and GitHub workflows. "Version" is the newest release that the project allows.', '')
+    out.push(table(['Tool', 'Set to', 'Version', 'Compatible', 'Latest', 'State', 'Where'], result.tools.map((t) =>
+      [TOOL_LABELS[t.name], t.declared ?? '-', t.version ?? '-', t.compatible ?? '-', t.latest ?? '-', describeTool(t), t.places.join(', ') || '-'])), '')
+  }
 
   out.push('## Workspaces', '')
   out.push(table(['Workspace', 'Package manager', 'Checks available'], result.roots.flatMap((r) =>

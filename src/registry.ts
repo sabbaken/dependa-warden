@@ -8,17 +8,18 @@ export interface Packument {
   versions: Record<string, { deprecated?: string | boolean }>
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, base = REGISTRY): Promise<T> {
+  const server = base === REGISTRY ? 'npm registry' : new URL(base).host
   for (let attempt = 0; ; attempt++) {
     let failure: string
     try {
-      const res = await fetch(REGISTRY + path, { ...init, signal: AbortSignal.timeout(20_000) })
+      const res = await fetch(base + path, { ...init, signal: AbortSignal.timeout(20_000) })
       if (res.ok) return (await res.json()) as T
-      failure = `npm registry answered ${res.status} for ${path}`
+      failure = `${server} answered ${res.status} for ${path}`
       if (res.status !== 429 && res.status < 500) throw new Error(failure, { cause: 'permanent' })
     } catch (error) {
       if ((error as Error).cause === 'permanent') throw error
-      failure = `npm registry request failed for ${path}: ${(error as Error).message}`
+      failure = `${server}: request failed for ${path}: ${(error as Error).message}`
     }
     if (attempt === 2) throw new Error(failure)
     await new Promise((r) => setTimeout(r, 500 * 2 ** attempt))
@@ -58,6 +59,28 @@ function limiter(size: number) {
     }
   }
 }
+
+export interface NodeRelease { version: string; lts: string | false; /** Whether it fixes vulnerabilities. */ security: boolean }
+/** Release lines such as "v24" with the day when their support ends. */
+export type NodeSchedule = Record<string, { end: string }>
+
+/** Asks once in this process. A failure is not an answer: the next audit asks again. */
+function once<T>(ask: () => Promise<T>) {
+  let hit: Promise<T> | undefined
+  return () => {
+    if (!hit) {
+      hit = ask()
+      hit.catch(() => { hit = undefined })
+    }
+    return hit
+  }
+}
+export const fetchNodeReleases = once(async () => {
+  const releases = await request<NodeRelease[]>('/dist/index.json', {}, 'https://nodejs.org')
+  if (!Array.isArray(releases)) throw new Error('nodejs.org gave no list of releases')
+  return releases
+})
+export const fetchNodeSchedule = once(() => request<NodeSchedule>('/nodejs/Release/main/schedule.json', {}, 'https://raw.githubusercontent.com'))
 
 const limit = limiter(16)
 const cache = new Map<string, Promise<Packument>>()

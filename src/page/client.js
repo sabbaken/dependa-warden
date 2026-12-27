@@ -1,6 +1,7 @@
 // Inlined into the HTML report by html.ts. Everything in the data comes from lockfiles
 // and the npm registry, so it reaches the DOM only as text, never as markup.
 /** @import { Outdated, Severity, Vulnerability } from '../audit.ts' */
+/** @import { Tool } from '../toolchain.ts' */
 /** @import { Child, IconName } from './common.js' */
 /** @import { PageData, PageUpdate } from '../html.ts' */
 /** @typedef {PageData['projects'][number]} Run */
@@ -263,6 +264,30 @@ function outdatedRow(group, across) {
 const severityRank = (/** @type {Vulnerability} */ v) => SEVERITIES.indexOf(v.severity)
 const bumpRank = (/** @type {Outdated} */ o) => (isOutdated(o) ? BUMPS.indexOf(o.bump) : BUMPS.length)
 
+/* ---------- Node.js and package managers ---------- */
+
+/** @param {Tool} t */
+const toolState = (t) => (t.state === 'outdated' ? tag(t.bump ?? 'outdated')
+  : tag(t.state, { eol: 'end of life', vulnerable: 'vulnerable', unchecked: 'not checked', unset: 'not set', current: 'up to date' }[t.state]))
+
+/** The worst version of each tool in one cell of the table of all projects. @param {Run} run @param {boolean} node */
+function toolCell(run, node) {
+  const tools = run.ok ? (run.result.tools ?? []).filter((t) => (t.name === 'node') === node) : []
+  // They are sorted, the worst first.
+  const worst = tools.filter((t, i) => tools.findIndex((o) => o.name === t.name) === i)
+  return h('td', { class: 'tool' }, ...worst.map((t) => h('div', { title: t.latest ? `Latest: ${t.latest}` : '' },
+    !node && `${t.name} `, t.version && h('code', {}, t.version), ' ',
+    t.state === 'current' ? h('span', { class: 'done', title: 'up to date' }, icon('check'), hidden('up to date')) : toolState(t))), !worst.length && '-')
+}
+
+/** @param {Tool[]} tools */
+const toolTable = (tools) =>
+  table('Node.js and package manager', ['Tool', 'Set to', 'Version', 'Compatible', 'Latest', 'State', 'Where'], tools, (t) => [
+    h('b', {}, t.name === 'node' ? 'Node.js' : t.name), t.declared ? h('td', { class: 'long' }, h('code', {}, t.declared)) : '-',
+    ...[t.version, t.compatible, t.latest].map((v) => (v ? h('code', {}, v) : '-')),
+    h('span', {}, toolState(t), t.endOfLife && ` since ${t.endOfLife}`), h('td', { class: 'long' }, t.places.join(', ') || '-'),
+  ])
+
 /* ---------- Views ---------- */
 
 /** What the numbers do not cover. Shown wherever an empty or short list could look like good news. */
@@ -325,12 +350,14 @@ function projectsView() {
   const headline = !audited.length ? 'No project could be audited'
     : vulnerable.total ? count(vulnerable.total, 'vulnerable package')
     : failed.length || incomplete.length ? 'No known vulnerabilities in what was checked'
-    : 'No known vulnerabilities'
+    : 'No known vulnerabilities in packages'
+  const unsafe = audited.filter((run) => run.result.tools?.some((t) => t.state === 'eol' || t.state === 'vulnerable')).length
 
   return [
     h('div', { class: 'summary' },
       h('h1', { tabindex: '-1' }, headline),
       audited.length > 0 && h('span', {}, newer.total ? `${count(newer.total, 'package')} can be updated` : 'No updates found'),
+      unsafe > 0 && tag('vulnerable', `Unsafe Node.js or package manager in ${count(unsafe, 'project')}`),
       vulnerable.done > 0 && tag('fixed', `${vulnerable.done} of ${vulnerable.total} fixed in pull requests`),
       newer.done > 0 && tag('fixed', `${newer.done} of ${newer.total} updated in pull requests`)),
     changed && h('p', { class: 'path' }, 'The numbers below are from before the update.'),
@@ -340,16 +367,17 @@ function projectsView() {
         h('tr', {}, h('th', { rowspan: '2', scope: 'col' }, 'Project'), h('th', { rowspan: '2', scope: 'col' }, 'Status'),
           updated && h('th', { rowspan: '2', scope: 'col' }, 'Pull request'),
           h('th', { colspan: '5', scope: 'colgroup' }, icon('shield'), 'Vulnerable packages'), h('th', { colspan: '3', scope: 'colgroup' }, icon('circleUp'), 'Outdated dependencies'),
+          h('th', { rowspan: '2', scope: 'col' }, 'Node.js'), h('th', { rowspan: '2', scope: 'col' }, 'Package manager'),
           h('th', { rowspan: '2', scope: 'col', class: 'n' }, 'Warnings')),
         h('tr', {}, ...[...SEVERITIES, ...BUMPS].map((t) => h('th', { scope: 'col', class: 'n' }, icon(KIND_ICONS[t] ?? 'info'), t)))),
       h('tbody', {}, ...runs.map((run) => h('tr', {},
         h('th', { scope: 'row' }, projectLink(run)), h('td', {}, tag(run.status, STATUS[run.status])), updated && h('td', { class: 'pull' }, pullCell(run)),
         ...(run.ok
-          ? [...numbers(run), number(warningsOf(run).length, 'incomplete', `${warningsOf(run).length} warnings in ${run.project.name}`, projectHash(run))]
-          : [h('td', { colspan: '9', class: 'error' }, run.error)])))),
+          ? [...numbers(run), toolCell(run, true), toolCell(run, false), number(warningsOf(run).length, 'incomplete', `${warningsOf(run).length} warnings in ${run.project.name}`, projectHash(run))]
+          : [h('td', { colspan: '11', class: 'error' }, run.error)])))),
       audited.length > 0 && data.projects.length > 1 && h('tfoot', {}, h('tr', {},
         h('th', { scope: 'row' }, 'Total'), h('td', {}, failed.length ? `${audited.length} of ${data.projects.length}` : ''), updated && h('td'),
-        ...numbers(null), number(warnings, 'incomplete', ''))))),
+        ...numbers(null), h('td'), h('td'), number(warnings, 'incomplete', ''))))),
   ]
 }
 
@@ -504,6 +532,9 @@ function projectView(run) {
     h('h2', {}, icon('shield'), `Vulnerable packages (${vulnerabilities.length}${vulnerabilities.length < result.vulnerabilities.length ? `, in ${result.vulnerabilities.length} versions` : ''})`),
     vulnerabilities.length ? list : h('p', {}, warnings.length ? 'No known vulnerabilities in what was checked.' : 'No known vulnerabilities.'),
     more,
+    result.tools && h('h2', {}, icon('terminal'), 'Node.js and package manager'),
+    result.tools && h('p', { class: 'path' }, 'From package.json, version files, Dockerfiles and GitHub workflows. "Version" is the newest release that the project allows.'),
+    result.tools && toolTable(result.tools),
     h('h2', {}, icon('circleUp'), `Outdated direct dependencies (${newer.length})`),
     newer.length ? outdatedTable(newer, 'Outdated direct dependencies', false) : h('p', {}, warnings.length ? 'No updates found in what was checked.' : 'Everything is up to date.'),
     outdated.some((e) => e.item.deprecated) && h('h2', {}, icon('archive'), 'Deprecated'),

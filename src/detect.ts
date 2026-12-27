@@ -28,6 +28,9 @@ export interface Root {
 
 export interface Detected {
   roots: Root[]
+  /** All files of the project, and its package.json files by folder. */
+  files: string[]
+  manifests: Map<string, Manifest>
   warnings: string[]
   /** npm scopes served by a private registry. */
   privateScopes: Set<string>
@@ -86,7 +89,7 @@ export async function detect(dir: string, source = folder(dir)): Promise<Detecte
       if (!match[2]!.includes('registry.npmjs.org')) privateScopes.add(match[1]!)
     }
   }
-  return { roots: [...roots.values()], warnings, privateScopes }
+  return { roots: [...roots.values()], files, manifests, warnings, privateScopes }
 }
 
 /** What an audit of the project would cover, in a few words. */

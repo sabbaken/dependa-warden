@@ -58,6 +58,7 @@ const ICONS = {
   question: `${CIRCLE}M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5M12 17h.01`,
   search: 'm21 21-4.34-4.34M3 11a8 8 0 1 0 16 0 8 8 0 1 0-16 0',
   shield: `${SHIELD}M12 8v4M12 16h.01`,
+  terminal: 'm4 17 6-6-6-6M12 19h8',
   tree: 'M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1ZM20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1ZM3 5a2 2 0 0 0 2 2h3M3 3v13a2 2 0 0 0 2 2h3',
   triangle: 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01',
   up: 'm18 15-6-6-6 6',
@@ -70,6 +71,7 @@ export const KIND_ICONS = {
   critical: 'flame', high: 'triangle', moderate: 'circleAlert', low: 'circleDown', info: 'info',
   major: 'upUp', minor: 'up', patch: 'dot', deprecated: 'archive',
   failed: 'circleX', incomplete: 'question', vulnerable: 'shield', outdated: 'circleUp', clean: 'circleCheck', fixed: 'check',
+  eol: 'circleX', unchecked: 'question', unset: 'question', current: 'circleCheck',
 }
 
 /** Decoration only: the meaning must also be in the text or in `hidden`. @param {IconName} name */

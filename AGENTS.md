@@ -4,9 +4,10 @@ CLI that audits dependencies across several local Node.js / JavaScript / TypeScr
 
 - Node runs the TypeScript directly, there is no build step. Use only erasable TypeScript syntax and `.ts` import extensions.
 - Checks: `pnpm typecheck && pnpm test`.
-- An audit is read-only: it reads lockfiles and package.json files and asks git and the npm registry. It never installs or runs anything in the audited project.
+- An audit is read-only: it reads lockfiles and package.json files and asks git, the npm registry and, for Node.js releases and their end of support, nodejs.org and raw.githubusercontent.com. It never installs or runs anything in the audited project.
 - An audit checks the newest commit of the default branch of `origin`, not the user's folder (`latest.ts`): it fetches that commit and reads the files from git, without a checkout and without changing refs. If the fetch fails, the project fails.
 - Never show an unchecked thing as clean. Add a warning to the report, or fail that project.
+- `toolchain.ts` checks the versions of Node.js and of the package managers in use, wherever the project sets them (package.json, version files, Dockerfiles, GitHub workflows). A range or a tag like `node:26` counts as the newest release that it allows. A version that cannot be read is a warning; one that is not set is only shown as "not set". Updates (`src/fix/`) do not change these versions. An old one makes a project "outdated", never "vulnerable", which is about packages.
 - Markdown and JSON reports are for agents, one per project. People get one self-contained HTML page per run (`src/html.ts`, `src/page/`): no network, and all data in it is untrusted.
 - `reports/index.html` (`contents.ts`, `src/page/index.js`) lists all these pages. It is built from the data inside the pages, after every page written and at every start. The name must not change: people bookmark it. `common.js` is inlined into both kinds of page.
 - `upgrader` without arguments is a full-screen interface in `src/tui/`, drawn by hand: a screen returns rows of spans, and `layout.ts` keeps the key hints at the bottom. Actions are checkboxes in `actions.ts` that may need another one first; `run.ts` runs the ticked ones. Never write to the terminal while it is open.
