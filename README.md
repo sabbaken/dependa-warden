@@ -2,7 +2,9 @@
 
 # Dependa Warden
 
-Audits dependencies across several local Node.js projects, and can update them with Claude Code, one pull request at a time.
+Dependa Warden is a CLI tool that audits dependencies across multiple local Node.js projects. The audit runs without AI and produces an HTML report of vulnerable and outdated dependencies.
+
+If you want automatic updates, Dependa Warden uses Claude Code to fix vulnerable packages with the smallest possible changes or upgrade all outdated direct dependencies. It opens pull requests for you to review.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/report-dark.png">
@@ -21,7 +23,7 @@ Then open it from any folder:
 dependa-warden
 ```
 
-`dependa-warden --help` lists the other commands. Updating dependencies also needs [Claude Code](https://code.claude.com) and the [GitHub CLI](https://cli.github.com), both signed in; audits work without them.
+`dependa-warden --help` lists the other commands. Automatic updates require [Claude Code](https://code.claude.com) and the [GitHub CLI](https://cli.github.com), both signed in.
 
 If pnpm, npm or Yarn has a minimum release age (`minimumReleaseAge`, `min-release-age`, `npmMinimalAgeGate`), versions that are still too new are listed as "waiting" with the date when they can be installed. They do not count as outdated, and updates leave them alone. Switch off "Hide versions too new to install" above the table to count them too.
 
