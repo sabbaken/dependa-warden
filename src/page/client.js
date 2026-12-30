@@ -8,7 +8,7 @@
 /** @template T @typedef {{ run: Run, item: T }} Entry */
 /** @template T @typedef {{ name: string, entries: Entry<T>[] }} Group */
 
-import { SEVERITIES, BUMPS, STATUS, h, KIND_ICONS, icon, hidden, labelled, tag, levelCount, emptyState, externalLink, pullNumber, addRows, table, count, unique, timeAgo, exactTime, logo } from './common.js'
+import { SEVERITIES, BUMPS, STATUS, h, KIND_ICONS, icon, hidden, hint, labelled, tag, levelCount, emptyState, externalLink, pullNumber, addRows, table, count, unique, timeAgo, exactTime, logo, githubLink } from './common.js'
 
 /** @type {PageData} */
 const data = JSON.parse(/** @type {HTMLElement} */ (document.getElementById('data')).textContent ?? '')
@@ -299,9 +299,9 @@ function waitingSwitch(entries) {
     hideNew, h('span', {}, icon('clock'), `Hide versions too new to install (${n})`))
 }
 
-/** Why versions wait. @param {Extract<Run, { ok: true }>} run @param {string} effect */
+/** Why versions wait, one line for each root. @param {Extract<Run, { ok: true }>} run @param {string} effect */
 const agePolicy = (run, effect) => run.result.roots.flatMap(({ path, pm, releaseAge }) => (releaseAge
-    ? [h('p', { class: 'path' }, `${path === '.' ? '' : `${path}: `}${pm} installs a release only when it is ${ageText(releaseAge.minutes)} old, set in ${releaseAge.from}. ${effect}`)] : []))
+    ? [`${path === '.' ? '' : `${path}: `}${pm} installs a release only when it is ${ageText(releaseAge.minutes)} old, set in ${releaseAge.from}. ${effect}`] : []))
 /** @param {number} minutes */
 const ageText = (minutes) => (minutes % 1440 === 0 ? count(minutes / 1440, 'day') : minutes % 60 === 0 ? count(minutes / 60, 'hour') : count(Math.round(minutes), 'minute'))
 
@@ -422,13 +422,13 @@ function toolRow(group, across, byBump) {
   return disclosure(
     [
       h('span', {}, bump ? tag(bump) : unsafe && toolState(unsafe)),
-      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(items.flatMap((t) => t.version ?? []))), bump && unsafe && toolState(unsafe)),
+      h('span', { class: 'package' }, h('b', {}, hint(group.name, ['Updates do not change this version. Change it by hand in the files listed under "Where".'], false)), ' ', h('code', {}, few(items.flatMap((t) => t.version ?? []))), bump && unsafe && toolState(unsafe)),
       h('span', { class: 'change' }, latest.length > 0 && labelled('arrow', 'Latest:'), h('code', {}, few(latest))),
       riskCell(items.some((t) => t.bump === 'major')),
       updated && h('span', { class: 'pulls' }),
       projectsCell(group, across),
     ],
-    () => [toolTable(group.entries, across), h('p', { class: 'path' }, 'Updates do not change this version. Change it by hand in the files listed under "Where".')],
+    () => [toolTable(group.entries, across)],
   )
 }
 
@@ -499,7 +499,6 @@ function projectsView() {
   const vulnerable = progress(allVulnerabilities, (v) => v.name, fixedTo)
   const newer = progress(outdated, (o) => o.name, upgradedTo)
   const waiting = unique(allOutdated.filter((e) => e.item.waiting).map((e) => e.item.name)).length
-  const waitingFix = unique(allVulnerabilities.filter((e) => isFixWaiting(e.item)).map((e) => e.item.name)).length
   const changed = allVulnerabilities.some(fixedTo) || outdated.some(upgradedTo)
   const headline = !audited.length ? 'No project could be audited'
     : vulnerable.total ? count(vulnerable.total, 'vulnerable package')
@@ -509,7 +508,6 @@ function projectsView() {
   return [
     h('div', { class: 'summary' },
       h('h1', { tabindex: '-1' }, headline),
-      waitingFix > 0 && h('span', {}, `${waitingFix} waiting for a fix that can be installed`),
       audited.length > 0 && h('span', {}, newer.total ? `${count(newer.total, 'package')} ${countNew ? (newer.total === 1 ? 'has a newer version' : 'have newer versions') : 'can be updated'}` : waiting ? 'Nothing to update now' : 'No updates found'),
       vulnerable.done > 0 && tag('fixed', `${vulnerable.done} of ${vulnerable.total} fixed in pull requests`),
       newer.done > 0 && tag('fixed', `${newer.done} of ${newer.total} updated in pull requests`),
@@ -737,17 +735,16 @@ function projectView(run) {
     found ? list : earlyFixes ? emptyState('waiting', 'No vulnerability can be fixed now', earlyFixes, ...gaps)
       : partly ? emptyState('incomplete', 'No known vulnerabilities in what was checked', ...gaps) : emptyState('clean', 'No known vulnerabilities'),
     more,
-    early.length > 0 && h('h2', {}, icon('clock'), `Vulnerable, fix too new to install yet (${early.length})`),
-    ...(early.length ? [...agePolicy(run, 'Until then, these vulnerabilities cannot be fixed.'), earlyList, moreEarly] : []),
-    result.tools && h('h2', {}, icon('terminal'), 'Node.js and package manager'),
-    result.tools && h('p', { class: 'path' }, 'From package.json, version files, Dockerfiles and GitHub workflows. "Version" is the newest release that the project allows.'),
+    early.length > 0 && h('h2', {}, icon('clock'), hint(`Vulnerable, fix too new to install yet (${early.length})`, agePolicy(run, 'Until then, these vulnerabilities cannot be fixed.'))),
+    ...(early.length ? [earlyList, moreEarly] : []),
+    result.tools && h('h2', {}, icon('terminal'), hint('Node.js and package manager', ['From package.json, version files, Dockerfiles and GitHub workflows. "Version" is the newest release that the project allows.'])),
     result.tools && toolTable(tools, false),
     h('h2', {}, icon('circleUp'), `Outdated (${newerTools.length + newer.length})`),
     newerTools.length + newer.length ? projectTable(newer, 'Outdated', false, newerTools)
       : partly ? emptyState('incomplete', 'No updates found in what was checked', later, ...gaps)
       : later ? emptyState('waiting', 'No newer version can be installed now', later) : emptyState('clean', 'Everything is up to date'),
-    waiting.length > 0 && h('h2', {}, icon('clock'), `Too new to install yet (${waiting.length})`),
-    ...(waiting.length ? [...agePolicy(run, 'Until then, these versions do not count as outdated.'), projectTable(waiting, 'Too new to install yet', true)] : []),
+    waiting.length > 0 && h('h2', {}, icon('clock'), hint(`Too new to install yet (${waiting.length})`, agePolicy(run, 'Until then, these versions do not count as outdated.'))),
+    waiting.length > 0 && projectTable(waiting, 'Too new to install yet', true),
     outdated.some((e) => e.item.deprecated) && h('h2', {}, icon('archive'), 'Deprecated'),
     outdated.some((e) => e.item.deprecated) && deprecations(outdated, false),
     h('h2', {}, icon('tree'), 'Workspaces'),
@@ -766,7 +763,7 @@ const links = VIEWS.map(([name, text, symbol]) => h('a', { href: hashFor(name) }
 const back = h('a', { class: 'back' }, icon('chevronLeft'), logo(), 'Dependa Warden')
 document.body.append(
   h('header', {}, h('span', { class: 'title' }, back), h('nav', { 'aria-label': 'Views' }, ...links),
-    timeAgo(data.date)),
+    timeAgo(data.date), githubLink()),
   view)
 
 let lastLayout = ''

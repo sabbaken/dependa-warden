@@ -13,22 +13,22 @@ export type ActionId = 'audit' | 'update' | 'upgrade'
 interface Action { id: ActionId; label: string; about: string; needs?: ActionId; locked?: string; goal?: Goal; /** What a note can say. */ example?: string }
 
 export const ACTIONS: readonly Action[] = [
-  { id: 'audit', label: 'Audit dependencies', about: 'Find known vulnerabilities and outdated packages in the latest default branch. Changes nothing.' },
+  { id: 'audit', label: 'Audit dependencies', about: 'Read-only check of the default branch.' },
   {
     id: 'update', label: 'Update vulnerable dependencies to safe versions', needs: 'audit', locked: 'tick the audit first',
     goal: 'safe', example: 'update everything except Material UI, I will do that myself',
-    about: 'Claude Code updates them, adapts the code if needed, and opens a pull request. Never merges.',
+    about: 'Claude Code opens a pull request.',
   },
   {
     id: 'upgrade', label: 'Upgrade dependencies to the latest versions', needs: 'audit', locked: 'tick the audit first',
     goal: 'latest', example: 'only React and its types, or: no major versions',
-    about: 'Claude Code upgrades all outdated direct dependencies, or those that your note names, and opens a pull request. Never merges.',
+    about: 'Claude Code opens a pull request.',
   },
 ]
 
 /** Settings of an action with a goal, shown under it while it is ticked. */
 const OPTIONS: readonly { id: keyof Settings; label: string }[] = [
-  { id: 'separate', label: 'Separate pull request for each package (otherwise one for all)' },
+  { id: 'separate', label: 'Separate pull request for each package' },
   { id: 'skipBreaking', label: 'Skip versions that may break (major, or minor below 1.0)' },
 ]
 
@@ -65,11 +65,9 @@ export function actionsScreen(app: App): Screen {
   }
 
   /** A saved note is always on the screen, so that it is never used unnoticed. */
-  function note({ id, goal }: Action, columns: number, about: boolean): Line[] {
-    if (!goal) return []
-    if (app.notes[goal]) return wrap(`Note for Claude Code: ${app.notes[goal]}`, columns - 8).map((row): Line => ['       ', [row, 'yellow']])
-    if (!about || !app.ticked.has(id)) return []
-    return wrap(`Press n to add a note for this run, for example what ${goal === 'safe' ? 'not to update' : 'to upgrade'}.`, columns - 8).map((row): Line => ['       ', [row, 'dim']])
+  function note({ goal }: Action, columns: number): Line[] {
+    if (!goal || !app.notes[goal]) return []
+    return wrap(`Note for Claude Code: ${app.notes[goal]}`, columns - 8).map((row): Line => ['       ', [row, 'yellow']])
   }
 
   /** The action whose note "n" edits: the current one, or else the only ticked one that takes a note. */
@@ -93,7 +91,7 @@ export function actionsScreen(app: App): Screen {
       ...wrap(`${action.label}${locked ? ` (locked: ${action.locked})` : ''}`, columns - 8).map((row, n): Line => (n
         ? ['       ', paint(row)] : [' ', paint(i === cursor ? '❯' : ' '), ' ', paint(app.ticked.has(action.id) ? '[x]' : '[ ]'), ' ', paint(row)])),
       ...(about ? wrap(action.about, columns - 8).map((row): Line => ['       ', [row, 'dim']]) : []),
-      ...note(action, columns, about),
+      ...note(action, columns),
     ]
   }
 

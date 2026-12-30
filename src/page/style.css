@@ -30,11 +30,18 @@ p { margin: 0 0 6px; }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .icon { width: 1.15em; height: 1.15em; margin-right: 0.4em; vertical-align: -0.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .labelled { position: relative; }
+.hint { position: relative; display: inline-block; cursor: help; }
+.term { text-decoration: underline dotted var(--dim); text-underline-offset: 4px; }
+/* Hidden with visibility, so it does not become part of the heading's name for screen readers. */
+.tip { position: absolute; top: 100%; left: 0; z-index: 2; visibility: hidden; width: max-content; max-width: min(60ch, 100vw - 170px); padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); box-shadow: 0 4px 14px rgb(0 0 0 / 0.2); color: var(--text); font-size: 13px; line-height: 1.45; font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
+.tip > span { display: block; }
+.tip > span + span { margin-top: 6px; }
+.hint:hover .tip, .hint:focus .tip, summary:focus-visible .tip { visibility: visible; }
 .after .icon { width: 0.9em; height: 0.9em; margin: 0 0 0 0.35em; vertical-align: -0.05em; }
 
 /* The title sets the height, so the header is the same on the contents page, which has no tabs. */
 /* The background is as wide as the window, the content as wide as in main. */
-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; padding: 0 max(24px, 50% - 676px); background: var(--soft); border-bottom: 1px solid var(--line); }
+header { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; padding: 0 max(24px, 50% - 676px); background: var(--soft); border-bottom: 1px solid var(--line); }
 .title { display: flex; align-items: center; height: 52px; font-weight: 600; }
 .logo { width: 32px; height: 32px; margin-right: 8px; border-radius: 7px; }
 /* The arrow, the logo and the name are one link. The negative margins keep its content in line with the page. */
@@ -51,6 +58,11 @@ nav a:hover { color: var(--text); }
 nav a[aria-current] { color: var(--text); font-weight: 600; border-color: var(--link); }
 time { color: var(--dim); }
 header time { margin-left: auto; }
+/* The negative margin keeps the icon, not its hover background, in line with the page. */
+.github { display: grid; place-items: center; width: 36px; height: 36px; margin: 0 -8px 0 auto; border-radius: 8px; color: var(--dim); transition: background 0.15s, color 0.15s; }
+.github:hover { background: var(--line); color: var(--text); }
+.github .icon { width: 20px; height: 20px; margin: 0; fill: currentColor; stroke: none; }
+header time + .github { margin-left: -12px; }
 main { max-width: 1400px; margin: 0 auto; padding: 24px 24px 64px; }
 noscript { display: block; padding: 24px; }
 
@@ -191,6 +203,8 @@ a.tag:hover { text-decoration: underline; }
   header { padding: 0 14px; }
   nav a { height: 36px; }
   header time { display: none; }
+  /* Beside the title, because the tabs take the whole second line. */
+  .github { position: absolute; top: 8px; right: 14px; }
   .switch { margin-left: 0; }
   .title { width: 100%; }
   main { padding: 18px 14px 48px; }
