@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { BUMPS, SEVERITIES, type Bump, type Severity } from './audit.ts'
+import { BUMPS, type Bump, type Severity } from './audit.ts'
 import { checkLabel } from './fix/checks.ts'
 import type { FixOutcome, Goal } from './fix/types.ts'
-import { countBy, projectStatus, type Status } from './report.ts'
+import { countBy, projectStatus, VULNERABILITY_LEVELS, vulnerabilityLevel, type Status } from './report.ts'
 import type { ProjectRun } from './run.ts'
 
 /** What an update after the audit did to a project. The default branch stays as it was until the pull request is merged. */
@@ -125,7 +125,7 @@ export interface IndexProject {
   name: string
   status: Status
   /** Findings by level, as in the report; null if the audit failed. */
-  vulnerable: Partial<Record<Severity, number>> | null
+  vulnerable: Partial<Record<Severity | 'waiting', number>> | null
   outdated: Partial<Record<Bump, number>> | null
   /** Addresses of the pull requests. */
   pulls: string[]
@@ -139,7 +139,7 @@ export function summarizePage(html: string): IndexProject[] | null {
     return data.projects.map((run) => ({
       name: run.project.name,
       status: run.status,
-      vulnerable: run.ok ? Object.fromEntries(countBy(run.result.vulnerabilities.map((v) => v.severity), SEVERITIES)) : null,
+      vulnerable: run.ok ? Object.fromEntries(countBy(run.result.vulnerabilities.map(vulnerabilityLevel), VULNERABILITY_LEVELS)) : null,
       outdated: run.ok ? Object.fromEntries(countBy(run.result.outdated.filter((o) => o.latest !== o.current).map((o) => o.bump), BUMPS)) : null,
       // Pages from earlier versions have no updates.
       pulls: [...new Set((run.updates ?? []).flatMap((u) => u.url ?? []))],

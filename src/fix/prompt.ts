@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import type { AuditResult } from '../audit.ts'
+import { isFixWaiting, type AuditResult } from '../audit.ts'
 import { checkLabel, type CheckRun } from './checks.ts'
 import { outdatedTargets, vulnerableTargets, type Scope } from './scope.ts'
 import type { BehindPackage, Goal, RemainingPackage } from './types.ts'
@@ -40,7 +40,8 @@ function safeTask(audit: AuditResult, scope: Scope): Task {
     advisories: v.advisories.map(({ title, url }) => ({ title, url })),
   }))
   const rest = audit.vulnerabilities.filter((v) => !targets.includes(v))
-  const hopeless = rest.filter((v) => !v.fix).map((v) => `${v.name}@${v.version}`)
+  const hopeless = rest.filter((v) => !v.fix && !v.waiting).map((v) => `${v.name}@${v.version}`)
+  const early = rest.filter(isFixWaiting).map((v) => `${v.name}@${v.version}, safe version ${v.waiting!.version} from ${v.waiting!.until}`)
   const others = rest.filter((v) => v.fix).map((v) => `${v.name}@${v.version}`)
   return {
     intro: 'Update the vulnerable npm dependencies of this project to safe versions.',
@@ -51,7 +52,7 @@ function safeTask(audit: AuditResult, scope: Scope): Task {
     forbidden: 'Hiding a vulnerability with an ignore list, or loosening',
     packages: `Vulnerable packages with a safe version:
 ${data('packages', JSON.stringify(fixable, null, 1))}
-${hopeless.length ? `\nThese have no safe version, leave them unless a change above removes them:\n${data('packages', hopeless.join('\n'))}\n` : ''}${others.length ? `\nThese are vulnerable too, but not part of this task, so leave them:\n${data('packages', others.join('\n'))}\n` : ''}`,
+${hopeless.length ? `\nThese have no safe version, leave them unless a change above removes them:\n${data('packages', hopeless.join('\n'))}\n` : ''}${early.length ? `\nThe safe versions of these are too new for the project's minimum release age, so leave them unless a change above removes them:\n${data('packages', early.join('\n'))}\n` : ''}${others.length ? `\nThese are vulnerable too, but not part of this task, so leave them:\n${data('packages', others.join('\n'))}\n` : ''}`,
     notDone: 'package names from the list you did not fix, and why',
   }
 }

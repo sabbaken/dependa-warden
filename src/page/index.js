@@ -45,7 +45,7 @@ function cells({ report, shown }) {
       const link = h('a', { class: `tag ${status}`, href: address(report, name), title: `${name}: ${STATUS[status]}`, 'aria-label': `${name}: ${STATUS[status]}` }, icon(KIND_ICONS[status] ?? 'info'), name)
       return link
     }), others > 0 && `and ${count(others, 'other')}`)),
-    levelsCell(SEVERITIES, shown, (p) => p.vulnerable),
+    levelsCell([...SEVERITIES, /** @type {const} */ ('waiting')], shown, (p) => p.vulnerable),
     levelsCell(BUMPS, shown, (p) => p.outdated),
     pullsCell(shown),
   ]

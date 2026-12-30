@@ -85,12 +85,13 @@ export const isSkipped = (summary: AgentSummary, { name, introduced }: Remaining
 
 export function remainingOf(audit: AuditResult, summary?: AgentSummary, before: AuditResult = audit): RemainingPackage[] {
   return audit.vulnerabilities.map((v) => {
-    const { root, name, version, severity, advisories, fix } = v
+    const { root, name, version, severity, advisories, fix, waiting } = v
     const reason = explained(summary, name)?.reason.trim()
     const known = new Set(before.vulnerabilities.filter((b) => sameName(b, v)).flatMap((b) => b.advisories.map((a) => a.url)))
     return {
-      root, name, version, severity, advisories, fix,
-      why: reason || (fix ? 'A safe version exists, but this update did not reach it.' : 'There is no safe version yet.'),
+      root, name, version, severity, advisories, fix, ...(waiting ? { waiting } : {}),
+      why: reason || (fix ? 'A safe version exists, but this update did not reach it.' 
+        : waiting ? `The safe version is too new for the project's minimum release age until ${waiting.until.slice(0, 10)}.` : 'There is no safe version yet.'),
       introduced: advisories.some((a) => !known.has(a.url)),
     }
   })

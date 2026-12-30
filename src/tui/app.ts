@@ -46,7 +46,7 @@ export class App {
   /** Projects whose last audit in this session failed, in case the failure could not be saved. */
   readonly failed = new Set<string>()
   /** What to do with the selected projects. */
-  ticked: ReadonlySet<ActionId> = new Set()
+  ticked: ReadonlySet<ActionId> = new Set(['audit'])
   /** What the user tells Claude Code for the next update of each kind; empty if nothing. Used once. */
   notes: Record<Goal, string> = { safe: '', latest: '' }
   /** How to do the updates of each kind; kept until the program ends. */

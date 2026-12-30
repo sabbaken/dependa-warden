@@ -47,6 +47,8 @@ export interface RemainingPackage {
   advisories: Vulnerability['advisories']
   /** A safe version that exists but was not reached; null if there is none. */
   fix: string | null
+  /** A safe version that is too new to install yet. */
+  waiting?: Vulnerability['waiting']
   why: string
   /** True if the update itself brought it in. */
   introduced: boolean

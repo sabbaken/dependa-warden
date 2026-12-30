@@ -63,17 +63,30 @@ const upgrading = data.projects.some((run) => run.updates.some((u) => u.goal ===
 const allOutdated = audited.flatMap((run) => run.result.outdated.map((item) => ({ run, item })))
 /** A column only for those who set a minimum release age. */
 const anyWaiting = allOutdated.some((e) => e.item.waiting)
+/** No safe version may be installed yet, so nothing can be done now. @param {Vulnerability} v */
+const isFixWaiting = (v) => !v.fix && Boolean(v.waiting)
+/** Vulnerabilities in the column "waiting", also while the switch counts them by severity. */
+const waitingFixes = allVulnerabilities.filter((e) => isFixWaiting(e.item))
+const anyFixWaiting = waitingFixes.length > 0
+const waitingSet = new Set(waitingFixes.map((e) => e.item))
+/** All with a safe version that is too new, also those with another fix. */
+const waitingEntries = allVulnerabilities.filter((e) => e.item.waiting)
 
 /** Whether versions that are too new to install count as updates. The reader can switch it; it is kept in the URL hash. */
 let countNew = false
 /** What the audit says, without them. */
 const original = new Map(allOutdated.map(({ item }) => [item, { latest: item.latest, bump: item.bump, compatible: item.compatible }]))
+const originalFix = new Map(allVulnerabilities.map(({ item }) => [item, { fix: item.fix, fixIsBreaking: item.fixIsBreaking }]))
 const originalStatus = new Map(data.projects.map((run) => [run, run.status]))
 /** Changes the findings in place, so every number, list and status follows, and pull requests still find their entries. @param {boolean} on */
 function showNew(on) {
   for (const { item } of allOutdated) {
     const { waiting } = item
     Object.assign(item, on && waiting ? { latest: waiting.version, bump: waiting.bump, compatible: waiting.compatible } : original.get(item))
+  }
+  for (const { item } of allVulnerabilities) {
+    const { waiting } = item
+    Object.assign(item, on && waiting ? { fix: waiting.version, fixIsBreaking: waiting.isBreaking } : originalFix.get(item))
   }
   for (const run of audited) {
     const status = originalStatus.get(run) ?? run.status
@@ -133,7 +146,10 @@ const breaking = () => h('span', { class: 'tag breaking', title: 'The new versio
 /** Its own column, empty without a risk, so the badges line up. @param {boolean} risky */
 const riskCell = (risky) => h('span', { class: 'risk' }, risky && breaking())
 /** @param {Vulnerability} v */
-const fixText = (v) => (v.fix ? h('span', {}, h('code', {}, v.fix), v.fixIsBreaking && ' ', v.fixIsBreaking && breaking()) : 'no fix yet')
+const fixText = (v) => {
+  const risky = v.fix ? v.fixIsBreaking : v.waiting?.isBreaking
+  return v.fix || v.waiting ? h('span', {}, v.fix && h('code', {}, v.fix), !v.fix && waitingText(v), risky && ' ', risky && breaking(), v.fix && v.waiting && h('br'), v.fix && waitingText(v)) : 'no fix yet'
+}
 
 /** @param {Entry<Vulnerability>} entry */
 function fixedCell(entry) {
@@ -208,16 +224,19 @@ function updateNotice(update, run) {
 /** @param {Group<Vulnerability>} group @param {boolean} across show projects */
 function vulnerabilityRow(group, across) {
   const items = group.entries.map((e) => e.item)
-  const severity = SEVERITIES.find((s) => items.some((v) => v.severity === s)) ?? 'info'
+  const now = items.filter((v) => !isFixWaiting(v))
+  const severity = SEVERITIES.find((s) => (now.length ? now : items).some((v) => v.severity === s)) ?? 'info'
+  const waiting = lastWaiting(items)
   const versions = unique(items.map((v) => v.version))
-  const fixes = unique(items.map((v) => v.fix))
+  const fixes = unique(now.map((v) => v.fix))
   return disclosure(
     [
-      h('span', {}, tag(severity)),
-      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(versions))),
+      h('span', {}, tag(now.length ? severity : 'waiting')),
+      h('span', { class: 'package' }, h('b', {}, group.name), ' ', h('code', {}, few(versions)), !now.length && ' ', !now.length && tag(severity)),
       h('span', { class: 'change' }, fixes.some(Boolean) && labelled('arrow', 'Fix:'),
         ...fixes.slice(0, 2).flatMap((fix, i) => [i > 0 && ', ', fix ? h('code', {}, fix) : 'no fix yet']),
-        fixes.length > 2 && ` and ${fixes.length - 2} more`),
+        fixes.length > 2 && ` and ${fixes.length - 2} more`,
+        waiting && fixes.length > 0 && h('br'), waiting && waitingText(waiting)),
       riskCell(items.some((v) => v.fixIsBreaking)),
       pullsCell(group.entries, fixedTo, 'Fixed'),
       projectsCell(group, across),
@@ -254,8 +273,11 @@ function vulnerabilityRow(group, across) {
 }
 
 const WAITING = 'Too new for the minimum release age of the project, so the package manager does not install it yet'
-/** The newest version, if it may not be installed yet, and when it may. @param {Outdated} o */
+/** The newest version, if it may not be installed yet, and when it may. @param {Outdated | Vulnerability} o */
 const waitingText = (o) => o.waiting && h('span', { class: 'until', title: `${WAITING}. It can from ${exactTime(o.waiting.until)}.` }, icon('clock'), countNew ? 'can be installed' : h('code', {}, o.waiting.version), ` from ${new Date(o.waiting.until).toLocaleDateString('en', { month: 'short', day: 'numeric' })}`)
+
+/** The one that waits longest. @template {Outdated | Vulnerability} T @param {T[]} items */
+const lastWaiting = (items) => items.filter((o) => o.waiting).sort((a, b) => (b.waiting?.until ?? '').localeCompare(a.waiting?.until ?? ''))[0]
 
 const hideNew = /** @type {HTMLInputElement} */ (h('input', {
   type: 'checkbox',
@@ -270,16 +292,16 @@ const hideNew = /** @type {HTMLInputElement} */ (h('input', {
     hideNew.focus()
   },
 }))
-/** How many versions wait, and the switch that counts them, at the right above a table. @param {Entry<Outdated>[]} entries */
+/** How many versions wait, and the switch that counts them, at the right above a table. @param {Entry<Outdated | Vulnerability>[]} entries */
 function waitingSwitch(entries) {
   const n = unique(entries.filter((e) => e.item.waiting).map((e) => e.item.name)).length
-  return n > 0 && h('label', { class: 'switch', title: 'They are newer than the minimum release age of their project allows. Switch this off to count them as updates too.' },
+  return n > 0 && h('label', { class: 'switch', title: 'They are newer than the minimum release age of their project allows. Switch this off to count them as if they could be installed.' },
     hideNew, h('span', {}, icon('clock'), `Hide versions too new to install (${n})`))
 }
 
-/** Why versions wait. @param {Extract<Run, { ok: true }>} run */
-const agePolicy = (run) => run.result.roots.flatMap(({ path, pm, releaseAge }) => (releaseAge
-    ? [h('p', { class: 'path' }, `${path === '.' ? '' : `${path}: `}${pm} installs a release only when it is ${ageText(releaseAge.minutes)} old, set in ${releaseAge.from}. Until then, these versions do not count as outdated.`)] : []))
+/** Why versions wait. @param {Extract<Run, { ok: true }>} run @param {string} effect */
+const agePolicy = (run, effect) => run.result.roots.flatMap(({ path, pm, releaseAge }) => (releaseAge
+    ? [h('p', { class: 'path' }, `${path === '.' ? '' : `${path}: `}${pm} installs a release only when it is ${ageText(releaseAge.minutes)} old, set in ${releaseAge.from}. ${effect}`)] : []))
 /** @param {number} minutes */
 const ageText = (minutes) => (minutes % 1440 === 0 ? count(minutes / 1440, 'day') : minutes % 60 === 0 ? count(minutes / 60, 'hour') : count(Math.round(minutes), 'minute'))
 
@@ -333,7 +355,7 @@ function outdatedRow(group, across) {
   const items = group.entries.map((e) => e.item)
   const bump = BUMPS.find((b) => items.some((o) => isOutdated(o) && o.bump === b))
   const deprecated = items.some((o) => o.deprecated)
-  const waiting = items.flatMap((o) => (o.waiting ? [o] : [])).sort((a, b) => (b.waiting?.until ?? '').localeCompare(a.waiting?.until ?? ''))[0]
+  const waiting = lastWaiting(items)
   const newer = bump ? items.filter(isOutdated) : waiting ? [] : items
   return disclosure(
     [
@@ -348,7 +370,7 @@ function outdatedRow(group, across) {
   )
 }
 
-const severityRank = (/** @type {Vulnerability} */ v) => SEVERITIES.indexOf(v.severity)
+const severityRank = (/** @type {Vulnerability} */ v) => SEVERITIES.indexOf(v.severity) + (isFixWaiting(v) ? SEVERITIES.length : 0)
 const bumpRank = (/** @type {Outdated} */ o) => (isOutdated(o) ? BUMPS.indexOf(o.bump) : o.deprecated ? BUMPS.length : BUMPS.length + 1)
 
 /* ---------- Node.js and package managers ---------- */
@@ -433,9 +455,13 @@ function projectsView() {
     const vulnerabilities = allVulnerabilities.filter((e) => !run || e.run === run)
     const outdated = allOutdated.filter((e) => (!run || e.run === run) && isOutdated(e.item))
     const vulnerabilityCells = SEVERITIES.map((level) => {
-      const n = vulnerabilities.filter((e) => e.item.severity === level).length
+      const n = vulnerabilities.filter((e) => e.item.severity === level && !isFixWaiting(e.item)).length
       return number(n, level, `${n} ${level} in ${project || 'all projects'}`, hashFor('vulnerabilities', { project, level }))
     })
+    if (anyFixWaiting) {
+      const n = waitingFixes.filter((e) => !run || e.run === run).length
+      vulnerabilityCells.push(number(n, 'later', `${n} waiting for a fix in ${project || 'all projects'}`, hashFor('vulnerabilities', { project, level: 'waiting' })))
+    }
     const outdatedCells = BUMPS.map((level) => {
       const n = outdated.filter((e) => e.item.bump === level).length
       return number(n, level, `${n} ${level} in ${project || 'all projects'}`, hashFor('outdated', { project, level }))
@@ -473,6 +499,7 @@ function projectsView() {
   const vulnerable = progress(allVulnerabilities, (v) => v.name, fixedTo)
   const newer = progress(outdated, (o) => o.name, upgradedTo)
   const waiting = unique(allOutdated.filter((e) => e.item.waiting).map((e) => e.item.name)).length
+  const waitingFix = unique(allVulnerabilities.filter((e) => isFixWaiting(e.item)).map((e) => e.item.name)).length
   const changed = allVulnerabilities.some(fixedTo) || outdated.some(upgradedTo)
   const headline = !audited.length ? 'No project could be audited'
     : vulnerable.total ? count(vulnerable.total, 'vulnerable package')
@@ -482,25 +509,26 @@ function projectsView() {
   return [
     h('div', { class: 'summary' },
       h('h1', { tabindex: '-1' }, headline),
+      waitingFix > 0 && h('span', {}, `${waitingFix} waiting for a fix that can be installed`),
       audited.length > 0 && h('span', {}, newer.total ? `${count(newer.total, 'package')} ${countNew ? (newer.total === 1 ? 'has a newer version' : 'have newer versions') : 'can be updated'}` : waiting ? 'Nothing to update now' : 'No updates found'),
       vulnerable.done > 0 && tag('fixed', `${vulnerable.done} of ${vulnerable.total} fixed in pull requests`),
       newer.done > 0 && tag('fixed', `${newer.done} of ${newer.total} updated in pull requests`),
-      waitingSwitch(allOutdated)),
+      waitingSwitch([...allOutdated, ...waitingEntries])),
     changed && h('p', { class: 'path' }, 'The numbers below are from before the update.'),
     coverage(),
     h('div', { class: 'scroll', tabindex: '0', role: 'region', 'aria-label': 'Projects' }, h('table', { class: 'matrix' },
       h('thead', {},
         h('tr', {}, h('th', { rowspan: '2', scope: 'col' }, 'Project'), h('th', { rowspan: '2', scope: 'col' }, 'Status'),
           updated && h('th', { rowspan: '2', scope: 'col', class: 'start' }, 'Pull request'),
-          h('th', { colspan: '5', scope: 'colgroup', class: 'start' }, icon('shield'), 'Vulnerable packages'), h('th', { colspan: anyWaiting ? '4' : '3', scope: 'colgroup', class: 'start' }, icon('circleUp'), 'Outdated dependencies'),
+          h('th', { colspan: anyFixWaiting ? '6' : '5', scope: 'colgroup', class: 'start' }, icon('shield'), 'Vulnerable packages'), h('th', { colspan: anyWaiting ? '4' : '3', scope: 'colgroup', class: 'start' }, icon('circleUp'), 'Outdated dependencies'),
           h('th', { rowspan: '2', colspan: '2', scope: 'colgroup', class: 'start' }, 'Node.js'), h('th', { rowspan: '2', colspan: '3', scope: 'colgroup' }, 'Package manager'),
           h('th', { rowspan: '2', scope: 'col', class: 'n' }, 'Warnings')),
-        h('tr', {}, ...[...SEVERITIES, ...BUMPS, ...(anyWaiting ? ['waiting'] : [])].map((t) => h('th', { scope: 'col', title: t === 'waiting' ? WAITING : '', class: t === SEVERITIES[0] || t === BUMPS[0] ? 'n start' : 'n' }, icon(KIND_ICONS[t] ?? 'info'), t)))),
+        h('tr', {}, ...[...SEVERITIES, ...(anyFixWaiting ? ['waiting'] : []), ...BUMPS, ...(anyWaiting ? ['waiting'] : [])].map((t) => h('th', { scope: 'col', title: t === 'waiting' ? WAITING : '', class: t === SEVERITIES[0] || t === BUMPS[0] ? 'n start' : 'n' }, icon(KIND_ICONS[t] ?? 'info'), t)))),
       h('tbody', {}, ...runs.map((run) => h('tr', {},
         h('th', { scope: 'row' }, projectLink(run)), h('td', {}, tag(run.status, STATUS[run.status])), updated && h('td', { class: 'pull start' }, pullCell(run)),
         ...(run.ok
           ? [...numbers(run), ...toolCells(run, true), ...toolCells(run, false), number(warningsOf(run).length, 'incomplete', `${warningsOf(run).length} warnings in ${run.project.name}`, projectHash(run))]
-          : [h('td', { colspan: anyWaiting ? '15' : '14', class: 'error start' }, run.error)])))),
+          : [h('td', { colspan: String(14 + Number(anyWaiting) + Number(anyFixWaiting)), class: 'error start' }, run.error)])))),
       audited.length > 0 && data.projects.length > 1 && h('tfoot', {}, h('tr', {},
         h('th', { scope: 'row' }, 'Total'), h('td', {}, failed.length ? `${audited.length} of ${data.projects.length}` : ''), updated && h('td', { class: 'start' }),
         ...numbers(null), h('td', { colspan: '5', class: 'start' }), number(warnings, 'incomplete', ''))))),
@@ -625,7 +653,7 @@ function listView(options, filters, entries, tools, by) {
       change: () => { filters.view = value; change() },
     }), h('span', {}, icon(name)))))
   update()
-  return [h('div', { class: 'summary' }, h('h1', { tabindex: '-1' }, options.title), options.view === 'outdated' && waitingSwitch(allOutdated)), coverage(), form, h('div', { class: 'bar' }, status, reset, layout), results]
+  return [h('div', { class: 'summary' }, h('h1', { tabindex: '-1' }, options.title), waitingSwitch(options.view === 'outdated' ? allOutdated : waitingEntries)), coverage(), form, h('div', { class: 'bar' }, status, reset, layout), results]
 }
 
 /** An empty list of all projects. @param {string} title */
@@ -636,13 +664,13 @@ const nothingFound = (title) => (!audited.length ? emptyState('incomplete', 'No 
 
 /** @param {Filters} filters */
 const vulnerabilitiesView = (filters) => listView(
-  { view: 'vulnerabilities', title: 'Vulnerabilities', levelLabel: 'Severity', icon: 'shield', levels: SEVERITIES,
+  { view: 'vulnerabilities', title: 'Vulnerabilities', levelLabel: 'Severity', icon: 'shield', levels: [...SEVERITIES, ...(anyFixWaiting ? ['waiting'] : [])],
     none: () => nothingFound('No known vulnerabilities in what was checked') },
   // Their severity is unknown. They rank like "high", which has the same color.
   filters, allVulnerabilities, { entries: allTools.filter((e) => isUnsafe(e.item)), byBump: false, rank: () => SEVERITIES.indexOf('high') }, {
     name: (v) => v.name,
-    text: (v) => [v.version, ...v.advisories.flatMap((a) => [a.title, a.url]), ...v.usedBy.flatMap((u) => [join(v.root, u.workspace), u.path.join(' > ')])].join(' '),
-    level: (v, level) => v.severity === level,
+    text: (v) => [v.version, v.waiting ? `waiting ${v.waiting.version}` : '', ...v.advisories.flatMap((a) => [a.title, a.url]), ...v.usedBy.flatMap((u) => [join(v.root, u.workspace), u.path.join(' > ')])].join(' '),
+    level: (v, level) => (level === 'waiting' ? waitingSet.has(v) : v.severity === level && !isFixWaiting(v)),
     type: (v, type) => (type === 'unused' ? !v.usedBy.length : v.usedBy.length > 0 && typeOf({ dev: v.usedBy.every((u) => u.dev) }) === type),
     rank: severityRank,
     row: vulnerabilityRow,
@@ -671,7 +699,10 @@ function projectView(run) {
 
   const { result } = run
   const warnings = warningsOf(run)
-  const vulnerabilities = groupByName(result.vulnerabilities.map((item) => ({ run, item })), (v) => v.name, severityRank)
+  const allFindings = result.vulnerabilities.map((item) => ({ run, item }))
+  const findings = allFindings.filter((e) => !isFixWaiting(e.item))
+  const vulnerabilities = groupByName(findings, (v) => v.name, severityRank)
+  const early = groupByName(allFindings.filter((e) => isFixWaiting(e.item)), (v) => v.name, severityRank)
   const outdated = result.outdated.map((item) => ({ run, item })).sort((a, b) => bumpRank(a.item) - bumpRank(b.item))
   const newer = outdated.filter((e) => isOutdated(e.item))
   const waiting = outdated.filter((e) => e.item.waiting)
@@ -680,7 +711,7 @@ function projectView(run) {
   const unsafe = groupTools(unsafeTools)
   const newerTools = tools.map((e) => e.item).filter((t) => t.bump)
   const found = unsafe.length + vulnerabilities.length
-  const versions = unsafeTools.length + result.vulnerabilities.length
+  const versions = unsafeTools.length + findings.length
   const partly = warnings.length > 0 || !result.tools || tools.some((e) => e.item.state === 'unset')
   const gaps = [
     warnings.length > 0 && 'Not everything could be checked, see "Not fully checked" above.',
@@ -688,6 +719,9 @@ function projectView(run) {
     tools.some((e) => e.item.state === 'unset') && 'The project does not set every version of Node.js and the package manager, so those were not checked.',
   ]
   const later = waiting.length > 0 && `${count(waiting.length, 'newer version is', 'newer versions are')} too new to install yet, see below.`
+  const earlyFixes = early.length > 0 && `${count(early.length, 'vulnerable package waits', 'vulnerable packages wait')} for a fix that is too new to install yet, see below.`
+  const earlyList = h('div', { class: listClass(false) })
+  const moreEarly = addRows(earlyList, early, (group) => vulnerabilityRow(group, false))
   const list = h('div', { class: listClass(false) })
   const more = addRows(list, [
     ...unsafe.map((group) => () => toolRow(group, false, false)),
@@ -700,8 +734,11 @@ function projectView(run) {
     ...run.updates.map((u) => updateNotice(u, run)),
     warnings.length > 0 && h('div', { class: 'notice' }, h('h2', {}, icon('triangle'), 'Not fully checked'), h('ul', {}, ...warnings.map((w) => h('li', {}, w)))),
     h('h2', {}, icon('shield'), `Vulnerabilities (${found}${found < versions ? `, in ${versions} versions` : ''})`),
-    found ? list : partly ? emptyState('incomplete', 'No known vulnerabilities in what was checked', ...gaps) : emptyState('clean', 'No known vulnerabilities'),
+    found ? list : earlyFixes ? emptyState('waiting', 'No vulnerability can be fixed now', earlyFixes, ...gaps)
+      : partly ? emptyState('incomplete', 'No known vulnerabilities in what was checked', ...gaps) : emptyState('clean', 'No known vulnerabilities'),
     more,
+    early.length > 0 && h('h2', {}, icon('clock'), `Vulnerable, fix too new to install yet (${early.length})`),
+    ...(early.length ? [...agePolicy(run, 'Until then, these vulnerabilities cannot be fixed.'), earlyList, moreEarly] : []),
     result.tools && h('h2', {}, icon('terminal'), 'Node.js and package manager'),
     result.tools && h('p', { class: 'path' }, 'From package.json, version files, Dockerfiles and GitHub workflows. "Version" is the newest release that the project allows.'),
     result.tools && toolTable(tools, false),
@@ -710,7 +747,7 @@ function projectView(run) {
       : partly ? emptyState('incomplete', 'No updates found in what was checked', later, ...gaps)
       : later ? emptyState('waiting', 'No newer version can be installed now', later) : emptyState('clean', 'Everything is up to date'),
     waiting.length > 0 && h('h2', {}, icon('clock'), `Too new to install yet (${waiting.length})`),
-    ...(waiting.length ? [...agePolicy(run), projectTable(waiting, 'Too new to install yet', true)] : []),
+    ...(waiting.length ? [...agePolicy(run, 'Until then, these versions do not count as outdated.'), projectTable(waiting, 'Too new to install yet', true)] : []),
     outdated.some((e) => e.item.deprecated) && h('h2', {}, icon('archive'), 'Deprecated'),
     outdated.some((e) => e.item.deprecated) && deprecations(outdated, false),
     h('h2', {}, icon('tree'), 'Workspaces'),
@@ -743,7 +780,7 @@ function render() {
   const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)
   const params = new URLSearchParams(query)
   const filters = /** @type {Filters} */ (Object.fromEntries(Object.keys(NO_FILTERS).map((key) => [key, params.get(key) ?? ''])))
-  countNew = anyWaiting && params.get('new') === '1'
+  countNew = (anyWaiting || waitingEntries.length > 0) && params.get('new') === '1'
   hideNew.checked = !countNew
   keepView(lastLayout)
   const run = path.startsWith('project/') && data.projects.find((r) => `project/${encodeURIComponent(r.project.name)}` === path)

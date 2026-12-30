@@ -81,7 +81,7 @@ export function pullRequestBody(report: FixReport, folders: string[]): string {
     }
     if (remaining.length) {
       out.push('## Remaining vulnerabilities', table(['Package', 'Version', 'Severity', 'Safe version', 'Why it remains'], remaining.slice(0, limit).map((r) => [
-        code(r.name) + place(r.root), code(r.version), r.severity, r.fix ? code(r.fix) : 'none',
+        code(r.name) + place(r.root), code(r.version), r.severity, r.fix ? code(r.fix) : r.waiting ? `${code(r.waiting.version)} (too new)` : 'none',
         (r.introduced ? '**New with this update.** ' : '') + clean(r.why),
       ])) + more(remaining.length))
     }

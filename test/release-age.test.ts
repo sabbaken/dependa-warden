@@ -10,9 +10,11 @@ for (const name of ['PNPM_CONFIG_HOME', 'NPM_CONFIG_USERCONFIG']) delete process
 mkdirSync(join(home, 'config', 'pnpm'), { recursive: true })
 after(() => rmSync(home, { recursive: true, force: true }))
 const { audit } = await import('../src/audit.ts')
-const { outdatedTargets } = await import('../src/fix/scope.ts')
+const { remainingOf } = await import('../src/fix/compare.ts')
+const { outdatedTargets, vulnerableTargets } = await import('../src/fix/scope.ts')
 const { isExcluded, readReleaseAge } = await import('../src/release-age.ts')
-const { projectStatus, renderReport } = await import('../src/report.ts')
+const { renderPage, summarizePage } = await import('../src/html.ts')
+const { projectStatus, renderReport, summarize } = await import('../src/report.ts')
 const { skipReason } = await import('../src/tui/outcome.ts')
 
 const HOUR = 3_600_000
@@ -23,11 +25,15 @@ const PACKAGES: Record<string, Record<string, number>> = {
   both: { '1.0.0': 900, '1.1.0': 200, '2.0.0': 10 },
   old: { '1.0.0': 900, '1.0.1': 200 },
   allowed: { '1.0.0': 900, '1.0.1': 10 },
+  backport: { '1.0.0': 900, '1.0.1': 10, '2.0.0': 200 },
 }
 let full: string[] = []
 let broken = ''
+/** Vulnerable versions by package. */
+let advisories: Record<string, string> = {}
 mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-  if (url.endsWith('/bulk')) return Response.json({})
+  if (url.endsWith('/bulk')) return Response.json(Object.fromEntries(Object.entries(advisories).map(([name, vulnerable_versions]) =>
+    [name, [{ id: 1, url: `https://example.com/${name}`, title: 'Bad', severity: 'high', vulnerable_versions }]])))
   const name = url.split('/').at(-1)!.replace(/^private-/, '')
   const releases = PACKAGES[name.replace(/-.*/, '')]!
   const body = { 'dist-tags': { latest: Object.keys(releases).at(-1) }, versions: Object.fromEntries(Object.keys(releases).map((v) => [v, {}])) }
@@ -41,6 +47,7 @@ const USER = join(home, 'config', 'pnpm', 'config.yaml')
 beforeEach(() => {
   full = []
   broken = ''
+  advisories = {}
   rmSync(USER, { force: true })
 })
 
@@ -84,6 +91,39 @@ test('a project where everything newer is too new is clean, and the update says 
   assert.equal(projectStatus(run), 'clean')
   assert.deepEqual(skipReason(run, 'latest'), { mark: ['✓', 'green'], word: 'nothing to update', lines: ['Too new to install yet: fresh 1.0.1.'] })
   assert.deepEqual(skipReason(run, 'safe')!.lines, [])
+})
+
+test('a fix that is too new waits, and a higher one that is old enough is offered instead', async () => {
+  writeFileSync(USER, 'minimumReleaseAge: 4320\nminimumReleaseAgeExclude: [allowed]\n')
+  advisories = { fresh: '1.0.0', old: '1.0.0', allowed: '1.0.0', backport: '1.0.0', both: '*' }
+  const result = { ...await auditOf(['fresh', 'old', 'allowed', 'backport', 'both']), warnings: [] }
+  assert.deepEqual(result.vulnerabilities.map((v) => [v.name, v.fix, v.fixIsBreaking, v.waiting?.version, v.waiting?.isBreaking]), [
+    ['allowed', '1.0.1', false, undefined, undefined], ['backport', '2.0.0', true, '1.0.1', false], ['both', null, false, undefined, undefined],
+    ['fresh', null, false, '1.0.1', false], ['old', '1.0.1', false, undefined, undefined],
+  ])
+  assert.deepEqual(vulnerableTargets(result, { ...scope, goal: 'safe' }).map((v) => v.name), ['allowed', 'backport', 'old'])
+  assert.equal(summarize(result).vulnerabilities, '4 high, 1 with a fix that is too new to install yet')
+  assert.match(renderReport(result), /high: fresh 1\.0\.0\n\n- Fix: none that can be installed now\n- Too new to install yet: 1\.0\.1, can be installed from /)
+})
+
+test('a project whose only fix is too new stays vulnerable, and the update says why it does nothing', async () => {
+  writeFileSync(USER, 'minimumReleaseAge: 4320\n')
+  advisories = { fresh: '1.0.0' }
+  const run = { project: { name: 'a', path: '/a' }, ok: true as const, report: '', result: { ...await auditOf(['fresh']), warnings: [] } }
+  assert.equal(projectStatus(run), 'vulnerable')
+  const view = skipReason(run, 'safe')!
+  assert.deepEqual([view.word, view.lines], ['NOT UPDATED: fix too new to install yet', ['Still vulnerable, the fix is too new to install yet: fresh 1.0.1.']])
+  assert.match(remainingOf(run.result)[0]!.why, /^The safe version is too new/)
+  assert.deepEqual(summarizePage(await renderPage('', [run]))![0]!.vulnerable, { waiting: 1 })
+})
+
+test('a fix with an unknown release date counts as installable, with a warning', async () => {
+  writeFileSync(USER, 'minimumReleaseAge: 4320\n')
+  advisories = { 'fresh-broken': '1.0.0' }
+  broken = 'fresh-broken'
+  const result = await auditOf(['fresh-broken'])
+  assert.deepEqual([result.vulnerabilities[0]!.fix, result.vulnerabilities[0]!.waiting], ['1.0.1', undefined])
+  assert.ok(result.warnings.some((w) => /release dates unknown, so the fix may be too new/.test(w)))
 })
 
 test('without the setting, or with 0 in the project, the newest version counts', async () => {

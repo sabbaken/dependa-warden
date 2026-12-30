@@ -16,10 +16,12 @@ export interface Vulnerability {
   version: string
   severity: Severity
   advisories: { title: string; url: string; severity: Severity }[]
-  /** Smallest newer version without known vulnerabilities; null if there is none. */
+  /** Smallest newer version without known vulnerabilities that may be installed now; null if there is none. */
   fix: string | null
   /** True when the fix may contain breaking changes. */
   fixIsBreaking: boolean
+  /** The smallest safe version of all, if it is too new for the minimum release age, and when that ends. `fix` is then a higher one, or null. */
+  waiting?: { version: string; until: string; isBreaking: boolean }
   usedBy: { workspace: string; dev: boolean; path: string[] }[]
 }
 
@@ -92,7 +94,7 @@ export async function audit(project: Project, source = folder(project.path)): Pr
         })),
       })
       const [vulnerabilities, outdated] = await Promise.all([
-        findVulnerabilities(graph, root.path, isPublic, warnings),
+        findVulnerabilities(graph, root.path, isPublic, warnings, releaseAge),
         findOutdated(graph, root.path, isPublic, warnings, releaseAge),
       ])
       result.vulnerabilities.push(...vulnerabilities)
@@ -145,13 +147,15 @@ export const bumpOf = (from: string, to: string): Bump | null => (!semver.gt(to,
   : semver.diff(from, to) === 'patch' ? 'patch' : 'minor')
 /** False for an entry that is only deprecated or waiting: there is nothing newer to move to now. */
 export const isUpgradable = ({ current, latest }: Outdated) => semver.gt(latest, current)
+/** True if a safe version exists, but none that may be installed now: nothing can be done yet. */
+export const isFixWaiting = ({ fix, waiting }: Pick<Vulnerability, 'fix' | 'waiting'>) => !fix && waiting !== undefined
 const isVulnerable = (version: string, advisories: Advisory[]) =>
   advisories.some((a) => semver.satisfies(version, a.vulnerable_versions, { includePrerelease: true }))
 const stableVersions = (packument: Packument) =>
   Object.keys(packument.versions).filter((v) => !semver.prerelease(v)).sort(semver.compare)
 
 async function findVulnerabilities(
-  graph: LockGraph, root: string, isPublic: (name: string) => boolean, warnings: string[],
+  graph: LockGraph, root: string, isPublic: (name: string) => boolean, warnings: string[], age: ReleaseAge | null,
 ): Promise<Vulnerability[]> {
   const versions = new Map<string, Set<string>>()
   for (const { name, version } of graph.nodes.values()) {
@@ -169,8 +173,23 @@ async function findVulnerabilities(
       const hits = all.filter((a) => isVulnerable(version, [a]))
         .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity))
       let fix: string | null = null
+      let waiting: Vulnerability['waiting']
       try {
-        fix = stableVersions(await fetchPackument(name)).find((v) => semver.gt(v, version) && !isVulnerable(v, all)) ?? null
+        const packument = await fetchPackument(name)
+        const safe = stableVersions(packument).filter((v) => semver.gt(v, version) && !isVulnerable(v, all))
+        fix = safe[0] ?? null
+        if (fix && age) {
+          try {
+            const waitingUntil = await findWaiting(name, packument, age)
+            const until = waitingUntil(fix)
+            if (until) {
+              waiting = { version: fix, until, isBreaking: isBreaking(version, fix) }
+              fix = safe.find((v) => !waitingUntil(v)) ?? null
+            }
+          } catch (error) {
+            warnings.push(`${name}: release dates unknown, so the fix may be too new to install, ${(error as Error).message}`)
+          }
+        }
       } catch (error) {
         warnings.push(`${name}: fix version unknown, ${(error as Error).message}`)
       }
@@ -183,7 +202,7 @@ async function findVulnerabilities(
       return {
         root, name, version, severity: hits[0]!.severity,
         advisories: hits.map(({ title, url, severity }) => ({ title, url, severity })),
-        fix, fixIsBreaking: fix !== null && isBreaking(version, fix), usedBy,
+        fix, fixIsBreaking: fix !== null && isBreaking(version, fix), ...(waiting ? { waiting } : {}), usedBy,
       }
     }),
   )

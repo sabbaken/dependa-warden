@@ -1,5 +1,5 @@
 import { posix } from 'node:path'
-import { BUMPS, SEVERITIES, type AuditResult, type Outdated } from './audit.ts'
+import { BUMPS, isFixWaiting, SEVERITIES, type AuditResult, type Outdated, type Vulnerability } from './audit.ts'
 import type { ProjectRun } from './run.ts'
 import { TOOL_LABELS, type Tool } from './toolchain.ts'
 
@@ -32,6 +32,10 @@ export function describeAge(minutes: number): string {
 /** Dependencies with a new version that is too new for the minimum release age. */
 export const waitingIn = ({ outdated }: AuditResult) => outdated.flatMap((o) => (o.waiting ? [{ ...o, waiting: o.waiting }] : []))
 
+/** The column of a vulnerability: its severity, or "waiting" if no fix may be installed yet. */
+export const vulnerabilityLevel = (v: Vulnerability) => (isFixWaiting(v) ? 'waiting' : v.severity)
+export const VULNERABILITY_LEVELS = [...SEVERITIES, 'waiting'] as const
+
 export function summarize(result: AuditResult) {
   const list = (counts: (readonly [string, number])[]) => counts.map(([k, n]) => `${n} ${k}`).join(', ') || 'none'
   const waiting = waitingIn(result).length
@@ -40,7 +44,8 @@ export function summarize(result: AuditResult) {
     waiting: waiting ? `${waiting} too new to install yet` : '',
     /** Only versions that need attention; empty if there are none. */
     tools: outdatedTools(result).map((t) => `${TOOL_LABELS[t.name]} ${t.version} ${describeTool(t)}`).join(', '),
-    vulnerabilities: list(countBy(result.vulnerabilities.map((v) => v.severity), SEVERITIES)),
+    vulnerabilities: list(countBy(result.vulnerabilities.map(vulnerabilityLevel), VULNERABILITY_LEVELS)
+      .map(([level, n]) => [level === 'waiting' ? 'with a fix that is too new to install yet' : level, n])),
     outdated: list(countBy(result.outdated.filter((o) => o.latest !== o.current).map((o) => o.bump), BUMPS)),
   }
 }
@@ -51,7 +56,7 @@ export const describeSource = ({ source }: AuditResult) => source ? `${source.br
 export type Status = 'failed' | 'incomplete' | 'vulnerable' | 'outdated' | 'clean'
 
 /** The worst thing to know about a project. "clean" needs a complete audit with nothing found that can be acted on:
- *  a version that is too new to install does not count. */
+ *  a version that is too new to install does not count. A vulnerability always counts, also while its fix is too new. */
 export function projectStatus(run: ProjectRun): Status {
   if (!run.ok) return 'failed'
   const { warnings, vulnerabilities, outdated } = run.result
@@ -77,8 +82,9 @@ export function renderReport(result: AuditResult): string {
     out.push(`### ${TOOL_LABELS[t.name]} ${t.version}: ${describeTool(t)}`, '', `- Latest: ${t.latest}${t.bump === 'major' ? ' (may break)' : ''}`, `- Set in: ${t.places.join(', ')}`, '')
   }
   for (const v of result.vulnerabilities) {
-    const fix = v.fix ? `${v.fix}${v.fixIsBreaking ? ' (may break)' : ''}` : 'no fixed version yet'
+    const fix = v.fix ? `${v.fix}${v.fixIsBreaking ? ' (may break)' : ''}` : v.waiting ? 'none that can be installed now' : 'no fixed version yet'
     out.push(`### ${v.severity}: ${v.name} ${v.version}`, '', `- Fix: ${fix}`)
+    if (v.waiting) out.push(`- Too new to install yet: ${v.waiting.version}${v.waiting.isBreaking ? ' (may break)' : ''}, can be installed from ${v.waiting.until}. Do not install it before, and do not loosen the minimum release age.`)
     for (const u of v.usedBy) {
       out.push(`- Used by \`${posix.join(v.root, u.workspace)}\` (${u.dev ? 'dev' : 'production'}): ${u.path.join(' > ')}`)
     }

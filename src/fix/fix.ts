@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { posix } from 'node:path'
-import { audit as auditProject } from '../audit.ts'
+import { audit as auditProject, isFixWaiting } from '../audit.ts'
 import { detect } from '../detect.ts'
 import { waitingIn } from '../report.ts'
 import { HOME, type Project } from '../store.ts'
@@ -122,7 +122,8 @@ async function work(
     }
     return {
       status: 'nothing', reason: skipped ? 'skipped' : remaining.length ? 'no-safe-versions' : 'no-vulnerabilities',
-      message: skipped ? SKIPPED : remaining.length ? 'No safe versions exist yet for the vulnerable dependencies.' : `No known vulnerabilities${only ? ` in ${only}` : ''}.`,
+      message: skipped ? SKIPPED : remaining.some(isFixWaiting) ? `The safe versions are too new for the minimum release age${remaining.every(isFixWaiting) ? '' : ', or do not exist yet'}.`
+        : remaining.length ? 'No safe versions exist yet for the vulnerable dependencies.' : `No known vulnerabilities${only ? ` in ${only}` : ''}.`,
       remaining, warnings,
     }
   }

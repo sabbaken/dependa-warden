@@ -1,3 +1,4 @@
+import { isFixWaiting } from '../audit.ts'
 import { checkLabel } from '../fix/checks.ts'
 import { targetNames } from '../fix/scope.ts'
 import type { FixOutcome, Goal, Step } from '../fix/types.ts'
@@ -37,20 +38,22 @@ function tooNew({ result }: ProjectRun & { ok: true }, goal: Goal): string[] {
   return names.length ? [`Too new to install yet: ${some(names)}.`] : []
 }
 
-/** The findings that are not updated for this goal, and why: they may break and are skipped, or have no safe version. */
+/** The findings that are not updated for this goal, and why: they may break and are skipped, or have no safe version that can be installed now. */
 export function leftOut(run: ProjectRun & { ok: true }, goal: Goal, skipBreaking: boolean): View | null {
   const { result } = run
   const names = (skip: boolean) => targetNames(result, { goal, package: null, skipBreaking: skip })
   const wanted = names(skipBreaking)
   const risky = names(false).filter((name) => !wanted.includes(name))
-  const hopeless = goal === 'safe' ? [...new Set(result.vulnerabilities.filter((v) => !v.fix).map((v) => v.name))] : []
-  if (!risky.length && !hopeless.length) return null
+  const hopeless = goal === 'safe' ? [...new Set(result.vulnerabilities.filter((v) => !v.fix && !v.waiting).map((v) => v.name))] : []
+  const early = goal === 'safe' ? [...new Set(result.vulnerabilities.filter(isFixWaiting).map((v) => `${v.name} ${v.waiting!.version}`))] : []
+  if (!risky.length && !hopeless.length && !early.length) return null
   return {
     mark: goal === 'safe' ? ['!', 'red'] : ['!', 'yellow'],
-    word: `NOT UPDATED: ${risky.length ? 'may break' : 'no safe version yet'}`,
+    word: `NOT UPDATED: ${risky.length ? 'may break' : hopeless.length ? 'no safe version yet' : 'fix too new to install yet'}`,
     lines: [
       ...(risky.length ? [`Skipped, may break: ${some(risky)}.`] : []),
-      ...(hopeless.length ? [`Still vulnerable, no safe version yet: ${some(hopeless)}.`] : []), ...tooNew(run, goal), ...unchecked(result.warnings),
+      ...(hopeless.length ? [`Still vulnerable, no safe version yet: ${some(hopeless)}.`] : []),
+      ...(early.length ? [`Still vulnerable, the fix is too new to install yet: ${some(early)}.`] : []), ...tooNew(run, goal), ...unchecked(result.warnings),
     ],
   }
 }
